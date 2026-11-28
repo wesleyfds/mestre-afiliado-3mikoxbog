@@ -1,0 +1,601 @@
+{
+  "generatedAt": "2026-11-28T12:58:59.851Z",
+  "collections": [
+    {
+      "name": "users",
+      "type": "auth",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || @request.auth.companyId = companyId",
+        "view": "@request.auth.role = \"superadmin\" || @request.auth.companyId = companyId",
+        "create": "@request.auth.role = \"superadmin\" || (@request.auth.role = \"company_admin\" && @request.auth.companyId = @request.body.companyId)",
+        "update": "@request.auth.role = \"superadmin\" || @request.auth.id = id || (@request.auth.role = \"company_admin\" && @request.auth.companyId = companyId)",
+        "delete": "@request.auth.role = \"superadmin\" || (@request.auth.role = \"company_admin\" && @request.auth.companyId = companyId)"
+      },
+      "fields": [
+        {
+          "name": "name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "avatar",
+          "type": "file",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "companyId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "branchId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "departmentId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "role",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "superadmin",
+            "company_admin",
+            "manager",
+            "support_supervisor",
+            "attendant",
+            "sales",
+            "marketing",
+            "financial",
+            "custom"
+          ]
+        },
+        {
+          "name": "profileId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX `idx_tokenKey__pb_users_auth_` ON `users` (`tokenKey`)",
+        "CREATE UNIQUE INDEX `idx_email__pb_users_auth_` ON `users` (`email`) WHERE `email` != ''"
+      ]
+    },
+    {
+      "name": "plans",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\"",
+        "view": "@request.auth.id != \"\"",
+        "create": "@request.auth.role = \"superadmin\"",
+        "update": "@request.auth.role = \"superadmin\"",
+        "delete": "@request.auth.role = \"superadmin\""
+      },
+      "fields": [
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "priceMonthly",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enabledModules",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "maxUsers",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "maxBranches",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "isPopular",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "companies",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || id = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || id = @request.auth.companyId",
+        "create": "@request.auth.role = \"superadmin\"",
+        "update": "@request.auth.role = \"superadmin\"",
+        "delete": "@request.auth.role = \"superadmin\""
+      },
+      "fields": [
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "legalName",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cnpj",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "email",
+          "type": "email",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["active", "inactive", "trial"]
+        },
+        {
+          "name": "planId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "customEnabledModules",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "branding",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "timezone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "currency",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dateFormat",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "branches",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || company = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || company = @request.auth.companyId",
+        "create": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && (@request.auth.role = \"company_admin\" || @request.auth.role = \"manager\"))",
+        "update": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && (@request.auth.role = \"company_admin\" || @request.auth.role = \"manager\"))",
+        "delete": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && @request.auth.role = \"company_admin\")"
+      },
+      "fields": [
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "city",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "state",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "address",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "isHeadquarter",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "departments",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || company = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || company = @request.auth.companyId",
+        "create": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && (@request.auth.role = \"company_admin\" || @request.auth.role = \"manager\"))",
+        "update": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && (@request.auth.role = \"company_admin\" || @request.auth.role = \"manager\"))",
+        "delete": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = company && @request.auth.role = \"company_admin\")"
+      },
+      "fields": [
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "profiles",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\"",
+        "view": "@request.auth.id != \"\"",
+        "create": "@request.auth.role = \"superadmin\" || @request.auth.role = \"company_admin\"",
+        "update": "@request.auth.role = \"superadmin\" || @request.auth.role = \"company_admin\"",
+        "delete": "@request.auth.role = \"superadmin\""
+      },
+      "fields": [
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "role",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "superadmin",
+            "company_admin",
+            "manager",
+            "support_supervisor",
+            "attendant",
+            "sales",
+            "marketing",
+            "financial",
+            "custom"
+          ]
+        },
+        {
+          "name": "permissions",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "isSystemDefault",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "integrations",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "create": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = companyId && @request.auth.role = \"company_admin\")",
+        "update": "@request.auth.role = \"superadmin\" || (@request.auth.companyId = companyId && @request.auth.role = \"company_admin\")",
+        "delete": "@request.auth.role = \"superadmin\""
+      },
+      "fields": [
+        {
+          "name": "companyId",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "provider",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "whatsapp_cloud",
+            "instagram",
+            "facebook",
+            "hest",
+            "openai",
+            "n8n",
+            "gmail",
+            "google_calendar",
+            "google_drive",
+            "meta_ads",
+            "google_ads"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "category",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["mensageria", "ia_automacao", "produtividade", "anuncios"]
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["not_configured", "in_development", "connected", "error"]
+        },
+        {
+          "name": "credentialsConfigured",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "credentialsSummary",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lastSyncAt",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "docsUrl",
+          "type": "url",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "audit_logs",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\"",
+        "view": "@request.auth.role = \"superadmin\"",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "collection",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "recordId",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "action",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["create", "update", "delete"]
+        },
+        {
+          "name": "companyId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "actorId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "actorEmail",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "details",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": []
+    }
+  ]
+}
