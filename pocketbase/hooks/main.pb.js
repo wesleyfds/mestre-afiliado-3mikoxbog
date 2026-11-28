@@ -20,7 +20,7 @@ routerAdd('GET', '/backend/v1/health', (e) => {
 
 // ------------------------------------------------------ recuperação: solicitar
 routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, { email: '' })
+  const body = Object.assign({ email: '' }, (e.requestInfo() && e.requestInfo().body) || {})
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -91,10 +91,10 @@ routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
 
 // ----------------------------------------------------- recuperação: validar
 routerAdd('POST', '/backend/v1/auth/validate-reset-token', (e) => {
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    email: '',
-    token: '',
-  })
+  const body = Object.assign(
+    { email: '', token: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -133,11 +133,10 @@ routerAdd('POST', '/backend/v1/auth/validate-reset-token', (e) => {
 
 // ---------------------------------------------------- recuperação: redefinir
 routerAdd('POST', '/backend/v1/auth/reset-password', (e) => {
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    email: '',
-    token: '',
-    password: '',
-  })
+  const body = Object.assign(
+    { email: '', token: '', password: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   try {
     console.log('[reset-password] entrada:', e.request.method, e.request.url.path)
   } catch (logErr) {
@@ -245,10 +244,10 @@ routerAdd('POST', '/backend/v1/auth/can', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    module: '',
-    action: '',
-  })
+  const body = Object.assign(
+    { module: '', action: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   const moduleName = String(body.module || '')
   const action = String(body.action || 'view') // view|create|edit|delete|admin
   if (!moduleName) return e.json(400, { error: 'Informe o módulo.' })
@@ -305,12 +304,25 @@ routerAdd('POST', '/backend/v1/integrations/{id}/credentials', (e) => {
     return e.json(403, { error: 'Você não tem acesso a esta integração.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    credentials: null,
-  })
+  // Defaults PRIMEIRO, corpo por último — o contrário zerava o payload enviado
+  // pelo frontend (bug do "Envie o objeto de credenciais.").
+  const body = Object.assign({ credentials: null }, (e.requestInfo() && e.requestInfo().body) || {})
   const creds = body.credentials
   if (!creds || typeof creds !== 'object') {
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
+  }
+  try {
+    const sizes = {}
+    Object.keys(creds).forEach((k) => {
+      sizes[k] = String(creds[k] === undefined || creds[k] === null ? '' : creds[k]).length
+    })
+    console.log(
+      '[credentials] credenciais recebidas:',
+      'keys=' + JSON.stringify(Object.keys(creds)),
+      'sizes=' + JSON.stringify(sizes),
+    )
+  } catch (logErr) {
+    console.warn('[credentials] log de diagnóstico falhou:', String(logErr))
   }
 
   let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
@@ -394,9 +406,9 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
     return e.json(404, { error: 'Empresa não encontrada.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    credentials: null,
-  })
+  // Defaults PRIMEIRO, corpo por último — o contrário zerava o payload enviado
+  // pelo frontend (bug do "Envie o objeto de credenciais.").
+  const body = Object.assign({ credentials: null }, (e.requestInfo() && e.requestInfo().body) || {})
   const creds = body.credentials
   if (!creds || typeof creds !== 'object') {
     console.error(
@@ -405,6 +417,19 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
       'rawBody=' + JSON.stringify(_bodyProbe).slice(0, 500),
     )
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
+  }
+  try {
+    const sizes = {}
+    Object.keys(creds).forEach((k) => {
+      sizes[k] = String(creds[k] === undefined || creds[k] === null ? '' : creds[k]).length
+    })
+    console.log(
+      '[credentials-upsert] credenciais recebidas:',
+      'keys=' + JSON.stringify(Object.keys(creds)),
+      'sizes=' + JSON.stringify(sizes),
+    )
+  } catch (logErr) {
+    console.warn('[credentials-upsert] log de diagnóstico falhou:', String(logErr))
   }
 
   let integ
@@ -493,4 +518,67 @@ routerAdd('GET', '/backend/v1/integrations/{id}', (e) => {
   }
 
   return e.json(200, integ.publicExport())
+})
+
+// ---------------------- credenciais salvas por empresa (MASCARADAS, só leitura)
+// A tela usa para recarregar o formulário: campos nunca voltam vazios depois de
+// salvar — o token volta mascarado (núm. caracteres + últimos 4) e nunca em claro.
+routerAdd('GET', '/backend/v1/companies/{companyId}/integrations/{provider}/credentials', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (role !== 'superadmin' && role !== 'company_admin') {
+    return e.json(403, { error: 'Apenas administradores podem ver as credenciais.' })
+  }
+
+  const companyId = e.request.pathValue('companyId')
+  if (role !== 'superadmin' && String(auth.get('companyId') || '') !== companyId) {
+    return e.json(403, { error: 'Você não tem acesso a esta empresa.' })
+  }
+
+  let integ = null
+  try {
+    integ = $app.findFirstRecordByFilter('integrations', 'companyId = {:c} && provider = {:p}', {
+      c: companyId,
+      p: e.request.pathValue('provider'),
+    })
+  } catch {
+    integ = null
+  }
+  if (!integ || !integ.getBool('credentialsConfigured')) {
+    return e.json(200, { configured: false, credentials: null })
+  }
+
+  try {
+    const credRec = $app.findFirstRecordByFilter('integration_credentials', 'integration = {:i}', {
+      i: integ.id,
+    })
+    let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
+    if (key.length !== 32) {
+      key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+    }
+    const payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key)) || {}
+
+    const mask = (v) => {
+      const s = String(v || '')
+      if (!s) return ''
+      return '••••••••' + s.slice(-4) + ' (' + s.length + ' caracteres)'
+    }
+
+    return e.json(200, {
+      configured: true,
+      credentials: {
+        accessTokenMasked: mask(payload.accessToken),
+        phoneNumberId: String(payload.phoneNumberId || ''),
+        wabaId: String(payload.wabaId || ''),
+        verifyToken: String(payload.verifyToken || ''),
+      },
+    })
+  } catch (err) {
+    return e.json(400, {
+      configured: false,
+      error: 'Credenciais ilegíveis no servidor (' + String(err) + '). Salve novamente.',
+    })
+  }
 })

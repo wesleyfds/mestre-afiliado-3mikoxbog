@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -34,6 +34,17 @@ interface WhatsAppCredentials {
   verifyToken: string
 }
 
+interface SavedCredentials {
+  configured: boolean
+  credentials: {
+    accessTokenMasked: string
+    phoneNumberId: string
+    wabaId: string
+    verifyToken: string
+  } | null
+  error?: string
+}
+
 interface TestResult {
   ok: boolean
   displayPhoneNumber?: string
@@ -57,9 +68,36 @@ export const AttendancePage: React.FC = () => {
   const companyId = activeCompany?.id || ''
 
   const [creds, setCreds] = useState<WhatsAppCredentials>(emptyCredentials)
+  const [saved, setSaved] = useState<SavedCredentials | null>(null)
   const [savingCreds, setSavingCreds] = useState(false)
+  const [loadingSaved, setLoadingSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<TestResult | null>(null)
+
+  // Recarrega as credenciais salvas (mascaradas) ao trocar de empresa.
+  useEffect(() => {
+    if (!companyId) {
+      setSaved(null)
+      return
+    }
+    let alive = true
+    setLoadingSaved(true)
+    pb.send(`/backend/v1/companies/${companyId}/integrations/whatsapp_cloud/credentials`, {
+      method: 'GET',
+    })
+      .then((res: unknown) => {
+        if (alive) setSaved(res as SavedCredentials)
+      })
+      .catch(() => {
+        if (alive) setSaved({ configured: false, credentials: null })
+      })
+      .finally(() => {
+        if (alive) setLoadingSaved(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [companyId])
 
   const handleSaveCredentials = async () => {
     if (!companyId) {
@@ -85,6 +123,17 @@ export const AttendancePage: React.FC = () => {
           },
         },
       })
+      // Relecte o estado salvo (mascarado) no formulário.
+      let refreshed: SavedCredentials = { configured: false, credentials: null }
+      try {
+        refreshed = (await pb.send(
+          `/backend/v1/companies/${companyId}/integrations/whatsapp_cloud/credentials`,
+          { method: 'GET' },
+        )) as SavedCredentials
+        setSaved(refreshed)
+      } catch {
+        setSaved({ configured: true, credentials: null })
+      }
       toast.success('Credenciais salvas e criptografadas no servidor (AES-256).')
     } catch (e) {
       toast.error(toUserMessage(e))
@@ -97,6 +146,8 @@ export const AttendancePage: React.FC = () => {
     setTesting(true)
     setTestResult(null)
     try {
+      // Envia o token digitado quando o usuário colou um novo; quando o campo
+      // está vazio (token salvo, mascarado), o servidor usa as credenciais salvas.
       const res = (await pb.send('/backend/v1/whatsapp/test-connection', {
         method: 'POST',
         body: {
@@ -166,13 +217,33 @@ export const AttendancePage: React.FC = () => {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {saved?.configured && saved.credentials && (
+              <div className="p-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs flex items-start gap-1.5">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-semibold">Credenciais salvas no servidor (AES-256)</p>
+                  <p className="break-words">
+                    Token: {saved.credentials.accessTokenMasked} · Phone Number ID:{' '}
+                    {saved.credentials.phoneNumberId}
+                  </p>
+                  <p className="text-[11px] mt-0.5">
+                    Cole um novo token acima e salve para substituir. Atualizado pela última vez
+                    nesta empresa.
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="wa-token">Token de acesso da Meta (System User)</Label>
               <Input
                 id="wa-token"
                 type="password"
                 autoComplete="off"
-                placeholder="Cole o token gerado em developers.facebook.com → System Users"
+                placeholder={
+                  saved?.configured
+                    ? 'Token salvo — cole um novo apenas para substituir'
+                    : 'Cole o token gerado em developers.facebook.com → System Users'
+                }
                 value={creds.accessToken}
                 onChange={(e) => setCreds((c) => ({ ...c, accessToken: e.target.value }))}
               />
@@ -183,7 +254,13 @@ export const AttendancePage: React.FC = () => {
                 <Input
                   id="wa-phone-id"
                   inputMode="numeric"
-                  value={creds.phoneNumberId}
+                  autoComplete="off"
+                  placeholder={saved?.credentials?.phoneNumberId || 'Ex.: 1524813077381022'}
+                  value={
+                    saved?.credentials?.phoneNumberId && !creds.phoneNumberId
+                      ? ''
+                      : creds.phoneNumberId
+                  }
                   onChange={(e) => setCreds((c) => ({ ...c, phoneNumberId: e.target.value }))}
                 />
               </div>
@@ -192,7 +269,9 @@ export const AttendancePage: React.FC = () => {
                 <Input
                   id="wa-waba-id"
                   inputMode="numeric"
-                  value={creds.wabaId}
+                  autoComplete="off"
+                  placeholder={saved?.credentials?.wabaId || 'Ex.: 1447869230325638'}
+                  value={saved?.credentials?.wabaId && !creds.wabaId ? '' : creds.wabaId}
                   onChange={(e) => setCreds((c) => ({ ...c, wabaId: e.target.value }))}
                 />
               </div>
@@ -202,7 +281,10 @@ export const AttendancePage: React.FC = () => {
               <Input
                 id="wa-verify-token"
                 autoComplete="off"
-                value={creds.verifyToken}
+                placeholder={saved?.credentials?.verifyToken || SUGGESTED_VERIFY_TOKEN}
+                value={
+                  saved?.credentials?.verifyToken && !creds.verifyToken ? '' : creds.verifyToken
+                }
                 onChange={(e) => setCreds((c) => ({ ...c, verifyToken: e.target.value }))}
               />
               <p className="text-[11px] text-muted-foreground">
@@ -226,7 +308,12 @@ export const AttendancePage: React.FC = () => {
               <Button
                 variant="outline"
                 onClick={handleTestConnection}
-                disabled={testing || !creds.phoneNumberId.trim()}
+                // Token digitado OU credenciais já salvas habilitam o teste.
+                disabled={
+                  testing ||
+                  loadingSaved ||
+                  (!creds.accessToken.trim() && !(saved?.configured && saved.credentials))
+                }
                 className="text-xs h-9"
               >
                 {testing ? (

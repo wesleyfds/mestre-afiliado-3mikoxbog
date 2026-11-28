@@ -23,10 +23,12 @@ routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
     return e.json(403, { error: 'Apenas administradores podem testar a conexão.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    companyId: '',
-    credentials: null,
-  })
+  // Defaults PRIMEIRO, corpo por último — o contrário zerava o payload enviado
+  // pelo frontend (por isso o test-connection caía em "sql: no rows").
+  const body = Object.assign(
+    { companyId: '', credentials: null },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   try {
     console.log(
       '[test-connection] entrada:',
@@ -178,9 +180,7 @@ routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/handoff', (e) => {
     return e.json(403, { error: 'Conversa pertence a outra empresa.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    aiPaused: null,
-  })
+  const body = Object.assign({ aiPaused: null }, (e.requestInfo() && e.requestInfo().body) || {})
   const paused = !!body.aiPaused
   conv.set('aiPaused', paused)
   conv.set('humanTakenBy', paused ? String(auth.email() || '') : '')
@@ -194,10 +194,10 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    message: '',
-    companyId: '',
-  })
+  const body = Object.assign(
+    { message: '', companyId: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   try {
     console.log(
       '[ai/test-chat] entrada:',
@@ -298,13 +298,10 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
     return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    companyId: '',
-    agentName: '',
-    tone: '',
-    rules: '',
-    knowledge: '',
-  })
+  const body = Object.assign(
+    { companyId: '', agentName: '', tone: '', rules: '', knowledge: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   let companyId = String(auth.get('companyId') || '')
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
@@ -369,15 +366,18 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
     return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    companyId: '',
-    agentName: '',
-    tone: '',
-    salesRules: '',
-    handoffRules: '',
-    rules: '',
-    knowledge: '',
-  })
+  const body = Object.assign(
+    {
+      companyId: '',
+      agentName: '',
+      tone: '',
+      salesRules: '',
+      handoffRules: '',
+      rules: '',
+      knowledge: '',
+    },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   let companyId = String(auth.get('companyId') || '')
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
@@ -448,10 +448,10 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
     console.warn('[ai/agent/chat] log de entrada falhou:', String(logErr))
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
-    message: '',
-    companyId: '',
-  })
+  const body = Object.assign(
+    { message: '', companyId: '' },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
   const message = String(body.message || '').trim()
   if (!message) return e.json(400, { error: 'Digite uma mensagem para testar o agente.' })
 
@@ -535,7 +535,7 @@ routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/reply', (e) => {
     return e.json(403, { error: 'Conversa pertence a outra empresa.' })
   }
 
-  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, { text: '' })
+  const body = Object.assign({ text: '' }, (e.requestInfo() && e.requestInfo().body) || {})
   const text = String(body.text || '').trim()
   if (!text) return e.json(400, { error: 'Digite a mensagem para o cliente.' })
 
