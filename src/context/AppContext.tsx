@@ -1,489 +1,416 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react'
-import {
-  Company,
-  Branch,
-  Department,
-  Plan,
+import { useEffect, useMemo, useState, useCallback } from 'react'
+import { createContext, useContext } from 'react'
+import type { ReactNode } from 'react'
+import type {
   AppUser,
-  UserProfile,
+  Branch,
+  Company,
+  Department,
   IntegrationItem,
-  ModuleKey,
+  Plan,
+  SystemRole,
+  UserProfile,
 } from '@/types'
 import {
-  INITIAL_COMPANIES,
-  INITIAL_BRANCHES,
-  INITIAL_DEPARTMENTS,
-  INITIAL_PLANS,
-  INITIAL_USERS,
-  INITIAL_PROFILES,
-  INITIAL_INTEGRATIONS,
-  MODULE_DEFINITIONS,
-} from '@/data/initialData'
+  authService,
+  fetchBranches,
+  fetchCompanies,
+  fetchDepartments,
+  fetchIntegrations,
+  fetchPlans,
+  fetchProfiles,
+  fetchUsers,
+  createRecord,
+  updateRecord,
+  deleteRecord,
+} from '@/services/backend'
+import {
+  mapBranch,
+  mapCompany,
+  mapDepartment,
+  mapIntegration,
+  mapPlan,
+  mapProfile,
+  mapUser,
+} from '@/services/mappers'
+import { isSuperadmin } from '@/services/permissions'
 
-interface AuthState {
+export type LoadState = 'restoring' | 'loading' | 'ready' | 'anonymous' | 'error'
+
+interface AppContextValue {
   currentUser: AppUser | null
-  activeCompanyId: string | null
-}
+  loadState: LoadState
+  loading: boolean
+  error: string | null
 
-interface AppContextType {
-  // Auth state
-  currentUser: AppUser | null
-  activeCompany: Company | null
-  activeCompanyId: string | null
-  isSuperAdmin: boolean
-  isCompanyAdmin: boolean
-  login: (email: string, password?: string) => { success: boolean; message?: string }
-  logout: () => void
-  switchActiveCompany: (companyId: string) => void
-
-  // Data collections
   companies: Company[]
   branches: Branch[]
   departments: Department[]
-  plans: Plan[]
   users: AppUser[]
   profiles: UserProfile[]
+  plans: Plan[]
   integrations: IntegrationItem[]
 
-  // Methods for companies
-  createCompany: (company: Omit<Company, 'id' | 'createdAt'>) => Company
-  updateCompany: (id: string, updates: Partial<Company>) => void
-  toggleCompanyStatus: (id: string) => void
+  login: (email: string, password: string) => Promise<void>
+  logout: () => void
+  requestPasswordReset: (email: string) => Promise<{ emailSent: boolean; error?: string }>
+  validateResetToken: (email: string, token: string) => Promise<void>
+  resetPassword: (email: string, token: string, password: string) => Promise<void>
 
-  // Methods for branches
-  createBranch: (branch: Omit<Branch, 'id'>) => Branch
-  updateBranch: (id: string, updates: Partial<Branch>) => void
-  deleteBranch: (id: string) => void
+  createCompany: (data: Partial<Company>) => Promise<Company>
+  updateCompany: (id: string, data: Partial<Company>) => Promise<Company>
+  deleteCompany: (id: string) => Promise<void>
 
-  // Methods for departments
-  createDepartment: (dept: Omit<Department, 'id'>) => Department
-  updateDepartment: (id: string, updates: Partial<Department>) => void
-  deleteDepartment: (id: string) => void
+  createBranch: (data: Partial<Branch>) => Promise<Branch>
+  updateBranch: (id: string, data: Partial<Branch>) => Promise<Branch>
+  deleteBranch: (id: string) => Promise<void>
 
-  // Methods for plans & modules
-  createPlan: (plan: Omit<Plan, 'id'>) => Plan
-  updatePlan: (id: string, updates: Partial<Plan>) => void
-  toggleCompanyModule: (companyId: string, moduleKey: ModuleKey, enabled: boolean) => void
+  createDepartment: (data: Partial<Department>) => Promise<Department>
+  updateDepartment: (id: string, data: Partial<Department>) => Promise<Department>
+  deleteDepartment: (id: string) => Promise<void>
 
-  // Methods for users & profiles
-  createUser: (user: Omit<AppUser, 'id' | 'createdAt'>) => AppUser
-  updateUser: (id: string, updates: Partial<AppUser>) => void
-  toggleUserStatus: (id: string) => void
-  createProfile: (profile: Omit<UserProfile, 'id'>) => UserProfile
-  updateProfile: (id: string, updates: Partial<UserProfile>) => void
+  createPlan: (data: Partial<Plan>) => Promise<Plan>
+  updatePlan: (id: string, data: Partial<Plan>) => Promise<Plan>
+  deletePlan: (id: string) => Promise<void>
 
-  // Methods for integrations
-  updateIntegration: (id: string, updates: Partial<IntegrationItem>) => void
+  createProfile: (data: Partial<UserProfile>) => Promise<UserProfile>
+  updateProfile: (id: string, data: Partial<UserProfile>) => Promise<UserProfile>
+  deleteProfile: (id: string) => Promise<void>
 
-  // Helper check for active modules
-  isModuleEnabledForActiveCompany: (moduleKey: ModuleKey) => boolean
-  getAvailableModulesForCompany: (company: Company) => ModuleKey[]
-  resetToInitialDemoData: () => void
+  createUser: (data: Partial<AppUser> & { password?: string }) => Promise<AppUser>
+  updateUser: (id: string, data: Partial<AppUser> & { password?: string }) => Promise<AppUser>
+  deleteUser: (id: string) => Promise<void>
+
+  updateIntegrationCredentials: (
+    integrationId: string,
+    credentials: Record<string, string>,
+  ) => Promise<{ credentialsConfigured: boolean; credentialsSummary: string }>
+
+  can: (module: string, action: 'view' | 'create' | 'edit' | 'delete' | 'admin') => boolean
+  refreshAll: () => Promise<void>
 }
 
-const STORAGE_KEYS = {
-  COMPANIES: 'ma_companies_v1',
-  BRANCHES: 'ma_branches_v1',
-  DEPARTMENTS: 'ma_departments_v1',
-  PLANS: 'ma_plans_v1',
-  USERS: 'ma_users_v1',
-  PROFILES: 'ma_profiles_v1',
-  INTEGRATIONS: 'ma_integrations_v1',
-  AUTH: 'ma_auth_v1',
-}
+const AppContext = createContext<AppContextValue | null>(null)
 
-const AppContext = createContext<AppContextType | undefined>(undefined)
-
-function loadFromStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return fallback
-    return JSON.parse(raw) as T
-  } catch {
-    return fallback
+const toPB = (data: Record<string, any>): Record<string, any> => {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(data)) {
+    if (k === 'password' || k === 'id' || k === 'createdAt') continue
+    out[k] = v === undefined ? null : v
   }
+  return out
 }
 
-function saveToStorage<T>(key: string, data: T) {
-  try {
-    localStorage.setItem(key, JSON.stringify(data))
-  } catch (err) {
-    console.error(`Erro ao salvar no localStorage para chave ${key}`, err)
-  }
-}
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null)
+  const [loadState, setLoadState] = useState<LoadState>('restoring')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Initial states from localStorage or defaults
-  const [companies, setCompanies] = useState<Company[]>(() =>
-    loadFromStorage(STORAGE_KEYS.COMPANIES, INITIAL_COMPANIES),
-  )
-  const [branches, setBranches] = useState<Branch[]>(() =>
-    loadFromStorage(STORAGE_KEYS.BRANCHES, INITIAL_BRANCHES),
-  )
-  const [departments, setDepartments] = useState<Department[]>(() =>
-    loadFromStorage(STORAGE_KEYS.DEPARTMENTS, INITIAL_DEPARTMENTS),
-  )
-  const [plans, setPlans] = useState<Plan[]>(() =>
-    loadFromStorage(STORAGE_KEYS.PLANS, INITIAL_PLANS),
-  )
-  const [users, setUsers] = useState<AppUser[]>(() =>
-    loadFromStorage(STORAGE_KEYS.USERS, INITIAL_USERS),
-  )
-  const [profiles, setProfiles] = useState<UserProfile[]>(() =>
-    loadFromStorage(STORAGE_KEYS.PROFILES, INITIAL_PROFILES),
-  )
-  const [integrations, setIntegrations] = useState<IntegrationItem[]>(() =>
-    loadFromStorage(STORAGE_KEYS.INTEGRATIONS, INITIAL_INTEGRATIONS),
-  )
+  const [companies, setCompanies] = useState<Company[]>([])
+  const [branches, setBranches] = useState<Branch[]>([])
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [users, setUsers] = useState<AppUser[]>([])
+  const [profiles, setProfiles] = useState<UserProfile[]>([])
+  const [plans, setPlans] = useState<Plan[]>([])
+  const [integrations, setIntegrations] = useState<IntegrationItem[]>([])
 
-  // Auth state
-  const [authState, setAuthState] = useState<AuthState>(() => {
-    const saved = loadFromStorage<AuthState | null>(STORAGE_KEYS.AUTH, null)
-    if (saved && saved.currentUser) {
-      return saved
-    }
-    // Default logged in as Superadmin on first load for rapid access and exploration
-    const defaultUser = INITIAL_USERS[0]
-    return {
-      currentUser: defaultUser,
-      activeCompanyId: 'comp_crystallife',
-    }
-  })
-
-  // Sync state changes to storage
-  useEffect(() => saveToStorage(STORAGE_KEYS.COMPANIES, companies), [companies])
-  useEffect(() => saveToStorage(STORAGE_KEYS.BRANCHES, branches), [branches])
-  useEffect(() => saveToStorage(STORAGE_KEYS.DEPARTMENTS, departments), [departments])
-  useEffect(() => saveToStorage(STORAGE_KEYS.PLANS, plans), [plans])
-  useEffect(() => saveToStorage(STORAGE_KEYS.USERS, users), [users])
-  useEffect(() => saveToStorage(STORAGE_KEYS.PROFILES, profiles), [profiles])
-  useEffect(() => saveToStorage(STORAGE_KEYS.INTEGRATIONS, integrations), [integrations])
-  useEffect(() => saveToStorage(STORAGE_KEYS.AUTH, authState), [authState])
-
-  const currentUser = authState.currentUser
-  const isSuperAdmin = currentUser?.role === 'superadmin'
-
-  // Active company resolution
-  const activeCompany = useMemo(() => {
-    if (!currentUser) return null
-    if (!isSuperAdmin && currentUser.companyId) {
-      return companies.find((c) => c.id === currentUser.companyId) || companies[0] || null
-    }
-    if (authState.activeCompanyId) {
-      const match = companies.find((c) => c.id === authState.activeCompanyId)
-      if (match) return match
-    }
-    return companies[0] || null
-  }, [currentUser, isSuperAdmin, authState.activeCompanyId, companies])
-
-  const isCompanyAdmin =
-    isSuperAdmin ||
-    (currentUser?.role === 'company_admin' && currentUser?.companyId === activeCompany?.id)
-
-  // Login handler
-  const login = useCallback(
-    (email: string, password = 'demo'): { success: boolean; message?: string } => {
-      const trimmed = email.trim().toLowerCase()
-      const found = users.find((u) => u.email.toLowerCase() === trimmed)
-      if (!found) {
-        return { success: false, message: 'Usuário não encontrado com este e-mail.' }
+  // Restaura sessão do authStore (localStorage fica só como cache de sessão);
+  // o token é revalidado no servidor via authRefresh.
+  useEffect(() => {
+    let cancelled = false
+    const restore = async () => {
+      try {
+        const { default: pb } = await import('@/lib/pocketbase/client')
+        if (pb.authStore.isValid && (pb.authStore.record as any)?.id) {
+          const fresh = await pb.collection('users').authRefresh()
+          if (!cancelled) setCurrentUser(mapUser(fresh.record as unknown as Record<string, any>))
+        }
+      } catch {
+        try {
+          const { default: pb } = await import('@/lib/pocketbase/client')
+          pb.authStore.clear()
+        } catch {
+          /* noop */
+        }
+      } finally {
+        if (!cancelled) setLoadState((s) => (s === 'restoring' ? 'anonymous' : s))
       }
-      if (!found.active) {
-        return { success: false, message: 'Esta conta de usuário está desativada no sistema.' }
-      }
-      // Demo password check - matches stored or accepts "demo"
-      if (found.password && found.password !== password && password !== 'demo') {
-        return { success: false, message: 'Senha incorreta. Use a senha de demonstração.' }
-      }
+    }
+    restore()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
-      const defaultCompany = found.companyId || companies[0]?.id || 'comp_crystallife'
-      setAuthState({
-        currentUser: found,
-        activeCompanyId: defaultCompany,
-      })
-      return { success: true }
-    },
-    [users, companies],
-  )
+  const refreshAll = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [c, b, d, u, p, pl, integ] = await Promise.all([
+        fetchCompanies(),
+        fetchBranches(),
+        fetchDepartments(),
+        fetchUsers(),
+        fetchProfiles(),
+        fetchPlans(),
+        fetchIntegrations(),
+      ])
+      setCompanies(c)
+      setBranches(b)
+      setDepartments(d)
+      setUsers(u)
+      setProfiles(p)
+      setPlans(pl)
+      setIntegrations(integ)
+      setLoadState('ready')
+    } catch (e: any) {
+      setError(e?.message || 'Falha ao carregar dados do servidor')
+      setLoadState('error')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  // Carrega dados quando o usuário loga; limpa quando desloga.
+  useEffect(() => {
+    if (currentUser) {
+      refreshAll()
+    } else {
+      setCompanies([])
+      setBranches([])
+      setDepartments([])
+      setUsers([])
+      setProfiles([])
+      setPlans([])
+      setIntegrations([])
+    }
+  }, [currentUser, refreshAll])
+
+  // ------------------------------------------------------------------- auth
+
+  const login = useCallback(async (email: string, password: string) => {
+    setLoading(true)
+    try {
+      const user = await authService.login(email, password)
+      setCurrentUser(user)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   const logout = useCallback(() => {
-    setAuthState({
-      currentUser: null,
-      activeCompanyId: null,
-    })
+    authService.logout()
+    setCurrentUser(null)
+    setLoadState('anonymous')
   }, [])
 
-  const switchActiveCompany = useCallback(
-    (companyId: string) => {
-      if (!isSuperAdmin) return
-      setAuthState((prev) => ({
-        ...prev,
-        activeCompanyId: companyId,
-      }))
-    },
-    [isSuperAdmin],
-  )
-
-  // Available modules calculation
-  const getAvailableModulesForCompany = useCallback(
-    (company: Company): ModuleKey[] => {
-      // If company has explicit custom enabled modules, use them
-      if (company.customEnabledModules && company.customEnabledModules.length > 0) {
-        return company.customEnabledModules
-      }
-      // Otherwise fallback to company's plan modules
-      const plan = plans.find((p) => p.id === company.planId)
-      if (plan) {
-        return plan.enabledModules
-      }
-      return ['dashboard', 'attendance', 'crm', 'settings']
-    },
-    [plans],
-  )
-
-  const isModuleEnabledForActiveCompany = useCallback(
-    (moduleKey: ModuleKey): boolean => {
-      // Core modules always accessible
-      if (['dashboard', 'settings'].includes(moduleKey)) return true
-      // Superadmin administrative modules
-      if (['companies', 'plans'].includes(moduleKey)) {
-        return isSuperAdmin
-      }
-      // Integrations & Users can be viewed by admins
-      if (['users', 'integrations'].includes(moduleKey)) {
-        return isSuperAdmin || isCompanyAdmin
-      }
-      // Commercial modules depend on company plan
-      if (!activeCompany) return false
-      const enabledModules = getAvailableModulesForCompany(activeCompany)
-      return enabledModules.includes(moduleKey)
-    },
-    [isSuperAdmin, isCompanyAdmin, activeCompany, getAvailableModulesForCompany],
-  )
-
-  // Company actions
-  const createCompany = useCallback((companyData: Omit<Company, 'id' | 'createdAt'>): Company => {
-    const newCompany: Company = {
-      ...companyData,
-      id: `comp_${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      branchesCount: 1,
-    }
-    setCompanies((prev) => [newCompany, ...prev])
-
-    // Auto-create default headquarter branch
-    const headquarter: Branch = {
-      id: `branch_${Date.now()}_hq`,
-      companyId: newCompany.id,
-      name: `${newCompany.name} - Matriz`,
-      code: 'HQ-01',
-      city: 'São Paulo',
-      state: 'SP',
-      isHeadquarter: true,
-      active: true,
-    }
-    setBranches((prev) => [headquarter, ...prev])
-
-    return newCompany
+  const requestPasswordReset = useCallback(async (email: string) => {
+    return authService.requestPasswordReset(email)
   }, [])
 
-  const updateCompany = useCallback((id: string, updates: Partial<Company>) => {
-    setCompanies((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)))
+  const validateResetToken = useCallback(async (email: string, token: string) => {
+    return authService.validateResetToken(email, token)
   }, [])
 
-  const toggleCompanyStatus = useCallback((id: string) => {
-    setCompanies((prev) =>
-      prev.map((c) => {
-        if (c.id === id) {
-          const nextStatus = c.status === 'active' ? 'inactive' : 'active'
-          return { ...c, status: nextStatus }
-        }
-        return c
-      }),
-    )
+  const resetPassword = useCallback(async (email: string, token: string, password: string) => {
+    return authService.resetPassword(email, token, password)
   }, [])
 
-  // Branch actions
-  const createBranch = useCallback((branchData: Omit<Branch, 'id'>): Branch => {
-    const newBranch: Branch = {
-      ...branchData,
-      id: `branch_${Date.now()}`,
-    }
-    setBranches((prev) => [...prev, newBranch])
-    setCompanies((prev) =>
-      prev.map((c) =>
-        c.id === branchData.companyId ? { ...c, branchesCount: (c.branchesCount || 0) + 1 } : c,
-      ),
-    )
-    return newBranch
+  // -------------------------------------------------------------- mutations
+
+  const createCompany = useCallback(async (data: Partial<Company>) => {
+    const rec = await createRecord('companies', toPB(data))
+    const mapped = mapCompany(rec as unknown as Record<string, any>)
+    setCompanies((prev) => [mapped, ...prev])
+    return mapped
   }, [])
 
-  const updateBranch = useCallback((id: string, updates: Partial<Branch>) => {
-    setBranches((prev) => prev.map((b) => (b.id === id ? { ...b, ...updates } : b)))
+  const updateCompany = useCallback(async (id: string, data: Partial<Company>) => {
+    const rec = await updateRecord('companies', id, toPB(data))
+    const mapped = mapCompany(rec as unknown as Record<string, any>)
+    setCompanies((prev) => prev.map((c) => (c.id === id ? mapped : c)))
+    return mapped
   }, [])
 
-  const deleteBranch = useCallback((id: string) => {
-    setBranches((prev) => {
-      const target = prev.find((b) => b.id === id)
-      if (target) {
-        setCompanies((comps) =>
-          comps.map((c) =>
-            c.id === target.companyId
-              ? { ...c, branchesCount: Math.max(1, (c.branchesCount || 1) - 1) }
-              : c,
-          ),
-        )
-      }
-      return prev.filter((b) => b.id !== id)
-    })
+  const deleteCompany = useCallback(async (id: string) => {
+    await deleteRecord('companies', id)
+    setCompanies((prev) => prev.filter((c) => c.id !== id))
   }, [])
 
-  // Department actions
-  const createDepartment = useCallback((deptData: Omit<Department, 'id'>): Department => {
-    const newDept: Department = {
-      ...deptData,
-      id: `dep_${Date.now()}`,
-    }
-    setDepartments((prev) => [...prev, newDept])
-    return newDept
+  const createBranch = useCallback(async (data: Partial<Branch>) => {
+    const rec = await createRecord('branches', toPB(data))
+    const mapped = mapBranch(rec as unknown as Record<string, any>)
+    setBranches((prev) => [mapped, ...prev])
+    return mapped
   }, [])
 
-  const updateDepartment = useCallback((id: string, updates: Partial<Department>) => {
-    setDepartments((prev) => prev.map((d) => (d.id === id ? { ...d, ...updates } : d)))
+  const updateBranch = useCallback(async (id: string, data: Partial<Branch>) => {
+    const rec = await updateRecord('branches', id, toPB(data))
+    const mapped = mapBranch(rec as unknown as Record<string, any>)
+    setBranches((prev) => prev.map((b) => (b.id === id ? mapped : b)))
+    return mapped
   }, [])
 
-  const deleteDepartment = useCallback((id: string) => {
+  const deleteBranch = useCallback(async (id: string) => {
+    await deleteRecord('branches', id)
+    setBranches((prev) => prev.filter((b) => b.id !== id))
+  }, [])
+
+  const createDepartment = useCallback(async (data: Partial<Department>) => {
+    const rec = await createRecord('departments', toPB(data))
+    const mapped = mapDepartment(rec as unknown as Record<string, any>)
+    setDepartments((prev) => [mapped, ...prev])
+    return mapped
+  }, [])
+
+  const updateDepartment = useCallback(async (id: string, data: Partial<Department>) => {
+    const rec = await updateRecord('departments', id, toPB(data))
+    const mapped = mapDepartment(rec as unknown as Record<string, any>)
+    setDepartments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
+    return mapped
+  }, [])
+
+  const deleteDepartment = useCallback(async (id: string) => {
+    await deleteRecord('departments', id)
     setDepartments((prev) => prev.filter((d) => d.id !== id))
   }, [])
 
-  // Plan actions
-  const createPlan = useCallback((planData: Omit<Plan, 'id'>): Plan => {
-    const newPlan: Plan = {
-      ...planData,
-      id: `plan_${Date.now()}`,
+  const createPlan = useCallback(async (data: Partial<Plan>) => {
+    const rec = await createRecord('plans', toPB(data))
+    const mapped = mapPlan(rec as unknown as Record<string, any>)
+    setPlans((prev) => [mapped, ...prev])
+    return mapped
+  }, [])
+
+  const updatePlan = useCallback(async (id: string, data: Partial<Plan>) => {
+    const rec = await updateRecord('plans', id, toPB(data))
+    const mapped = mapPlan(rec as unknown as Record<string, any>)
+    setPlans((prev) => prev.map((p) => (p.id === id ? mapped : p)))
+    return mapped
+  }, [])
+
+  const deletePlan = useCallback(async (id: string) => {
+    await deleteRecord('plans', id)
+    setPlans((prev) => prev.filter((p) => p.id !== id))
+  }, [])
+
+  const createProfile = useCallback(async (data: Partial<UserProfile>) => {
+    const rec = await createRecord('profiles', toPB(data))
+    const mapped = mapProfile(rec as unknown as Record<string, any>)
+    setProfiles((prev) => [mapped, ...prev])
+    return mapped
+  }, [])
+
+  const updateProfile = useCallback(async (id: string, data: Partial<UserProfile>) => {
+    const rec = await updateRecord('profiles', id, toPB(data))
+    const mapped = mapProfile(rec as unknown as Record<string, any>)
+    setProfiles((prev) => prev.map((p) => (p.id === id ? mapped : p)))
+    return mapped
+  }, [])
+
+  const deleteProfile = useCallback(async (id: string) => {
+    await deleteRecord('profiles', id)
+    setProfiles((prev) => prev.filter((p) => p.id !== id))
+  }, [])
+
+  const createUser = useCallback(async (data: Partial<AppUser> & { password?: string }) => {
+    const payload = toPB(data)
+    if (data.password) {
+      payload.password = data.password
+      payload.passwordConfirm = data.password
     }
-    setPlans((prev) => [...prev, newPlan])
-    return newPlan
+    const rec = await createRecord('users', payload)
+    const mapped = mapUser(rec as unknown as Record<string, any>)
+    setUsers((prev) => [mapped, ...prev])
+    return mapped
   }, [])
 
-  const updatePlan = useCallback((id: string, updates: Partial<Plan>) => {
-    setPlans((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)))
-  }, [])
-
-  const toggleCompanyModule = useCallback(
-    (companyId: string, moduleKey: ModuleKey, enabled: boolean) => {
-      setCompanies((prev) =>
-        prev.map((c) => {
-          if (c.id !== companyId) return c
-          const current = getAvailableModulesForCompany(c)
-          let updated: ModuleKey[]
-          if (enabled) {
-            updated = Array.from(new Set([...current, moduleKey]))
-          } else {
-            updated = current.filter((m) => m !== moduleKey)
-          }
-          return {
-            ...c,
-            customEnabledModules: updated,
-          }
-        }),
-      )
+  const updateUser = useCallback(
+    async (id: string, data: Partial<AppUser> & { password?: string }) => {
+      const payload = toPB(data)
+      if (data.password) {
+        payload.password = data.password
+        payload.passwordConfirm = data.password
+      }
+      const rec = await updateRecord('users', id, payload)
+      const mapped = mapUser(rec as unknown as Record<string, any>)
+      setUsers((prev) => prev.map((u) => (u.id === id ? mapped : u)))
+      return mapped
     },
-    [getAvailableModulesForCompany],
+    [],
   )
 
-  // Users & Profiles
-  const createUser = useCallback((userData: Omit<AppUser, 'id' | 'createdAt'>): AppUser => {
-    const newUser: AppUser = {
-      ...userData,
-      id: `user_${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    }
-    setUsers((prev) => [...prev, newUser])
-    return newUser
+  const deleteUser = useCallback(async (id: string) => {
+    await deleteRecord('users', id)
+    setUsers((prev) => prev.filter((u) => u.id !== id))
   }, [])
 
-  const updateUser = useCallback((id: string, updates: Partial<AppUser>) => {
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...updates } : u)))
-    // If updating current user, refresh in auth state
-    setAuthState((prev) => {
-      if (prev.currentUser?.id === id) {
-        return { ...prev, currentUser: { ...prev.currentUser, ...updates } }
-      }
-      return prev
-    })
-  }, [])
-
-  const toggleUserStatus = useCallback((id: string) => {
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, active: !u.active } : u)))
-  }, [])
-
-  const createProfile = useCallback((profileData: Omit<UserProfile, 'id'>): UserProfile => {
-    const newProf: UserProfile = {
-      ...profileData,
-      id: `prof_${Date.now()}`,
-    }
-    setProfiles((prev) => [...prev, newProf])
-    return newProf
-  }, [])
-
-  const updateProfile = useCallback((id: string, updates: Partial<UserProfile>) => {
-    setProfiles((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)))
-  }, [])
-
-  // Integrations
-  const updateIntegration = useCallback((id: string, updates: Partial<IntegrationItem>) => {
-    setIntegrations((prev) => prev.map((i) => (i.id === id ? { ...i, ...updates } : i)))
-  }, [])
-
-  // Reset demo
-  const resetToInitialDemoData = useCallback(() => {
-    localStorage.clear()
-    setCompanies(INITIAL_COMPANIES)
-    setBranches(INITIAL_BRANCHES)
-    setDepartments(INITIAL_DEPARTMENTS)
-    setPlans(INITIAL_PLANS)
-    setUsers(INITIAL_USERS)
-    setProfiles(INITIAL_PROFILES)
-    setIntegrations(INITIAL_INTEGRATIONS)
-    setAuthState({
-      currentUser: INITIAL_USERS[0],
-      activeCompanyId: 'comp_crystallife',
-    })
-  }, [])
-
-  // Dynamically reflect active company brand color in CSS variables
-  useEffect(() => {
-    if (activeCompany?.branding?.primaryColor) {
-      document.documentElement.style.setProperty(
-        '--company-primary',
-        activeCompany.branding.primaryColor,
+  const updateIntegrationCredentials = useCallback(
+    async (integrationId: string, credentials: Record<string, string>) => {
+      const { default: pb } = await import('@/lib/pocketbase/client')
+      const res = (await pb.send(`/backend/v1/integrations/${integrationId}/credentials`, {
+        method: 'POST',
+        body: { credentials },
+      })) as { credentialsSummary?: string }
+      const summary = res?.credentialsSummary || 'Credenciais salvas (criptografadas no servidor)'
+      setIntegrations((prev) =>
+        prev.map((i) =>
+          i.id === integrationId
+            ? {
+                ...i,
+                credentialsConfigured: true,
+                credentialsSummary: summary,
+                status: 'connected',
+              }
+            : i,
+        ),
       )
-    } else {
-      document.documentElement.style.removeProperty('--company-primary')
-    }
-  }, [activeCompany?.branding?.primaryColor])
+      return { credentialsConfigured: true, credentialsSummary: summary }
+    },
+    [],
+  )
 
-  const value = useMemo(
+  const can = useCallback(
+    (module: string, action: 'view' | 'create' | 'edit' | 'delete' | 'admin') => {
+      if (!currentUser) return false
+      if (isSuperadmin(currentUser)) return true
+      const profile = profiles.find((p) => p.id === currentUser.profileId)
+      if (!profile) return false
+      const entry = profile.permissions?.find((p) => p.module === module)
+      if (!entry) return false
+      const key = ('can' + action.charAt(0).toUpperCase() + action.slice(1)) as
+        | 'canView'
+        | 'canCreate'
+        | 'canEdit'
+        | 'canDelete'
+        | 'canAdmin'
+      return !!entry[key]
+    },
+    [currentUser, profiles],
+  )
+
+  const value = useMemo<AppContextValue>(
     () => ({
       currentUser,
-      activeCompany,
-      activeCompanyId: authState.activeCompanyId,
-      isSuperAdmin,
-      isCompanyAdmin,
-      login,
-      logout,
-      switchActiveCompany,
+      loadState,
+      loading,
+      error,
       companies,
       branches,
       departments,
-      plans,
       users,
       profiles,
+      plans,
       integrations,
+      login,
+      logout,
+      requestPasswordReset,
+      validateResetToken,
+      resetPassword,
       createCompany,
       updateCompany,
-      toggleCompanyStatus,
+      deleteCompany,
       createBranch,
       updateBranch,
       deleteBranch,
@@ -492,36 +419,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteDepartment,
       createPlan,
       updatePlan,
-      toggleCompanyModule,
-      createUser,
-      updateUser,
-      toggleUserStatus,
+      deletePlan,
       createProfile,
       updateProfile,
-      updateIntegration,
-      isModuleEnabledForActiveCompany,
-      getAvailableModulesForCompany,
-      resetToInitialDemoData,
+      deleteProfile,
+      createUser,
+      updateUser,
+      deleteUser,
+      updateIntegrationCredentials,
+      can,
+      refreshAll,
     }),
     [
       currentUser,
-      activeCompany,
-      authState.activeCompanyId,
-      isSuperAdmin,
-      isCompanyAdmin,
-      login,
-      logout,
-      switchActiveCompany,
+      loadState,
+      loading,
+      error,
       companies,
       branches,
       departments,
-      plans,
       users,
       profiles,
+      plans,
       integrations,
+      login,
+      logout,
+      requestPasswordReset,
+      validateResetToken,
+      resetPassword,
       createCompany,
       updateCompany,
-      toggleCompanyStatus,
+      deleteCompany,
       createBranch,
       updateBranch,
       deleteBranch,
@@ -530,26 +458,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deleteDepartment,
       createPlan,
       updatePlan,
-      toggleCompanyModule,
-      createUser,
-      updateUser,
-      toggleUserStatus,
+      deletePlan,
       createProfile,
       updateProfile,
-      updateIntegration,
-      isModuleEnabledForActiveCompany,
-      getAvailableModulesForCompany,
-      resetToInitialDemoData,
+      deleteProfile,
+      createUser,
+      updateUser,
+      deleteUser,
+      updateIntegrationCredentials,
+      can,
+      refreshAll,
     ],
   )
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }
 
-export function useApp() {
-  const context = useContext(AppContext)
-  if (!context) {
-    throw new Error('useApp must be used within an AppProvider')
-  }
-  return context
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext)
+  if (!ctx) throw new Error('useApp deve ser usado dentro de AppProvider')
+  return ctx
 }

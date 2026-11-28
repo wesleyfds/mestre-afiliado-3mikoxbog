@@ -1,8 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ShieldCheck,
-  Building2,
   Lock,
   Mail,
   Eye,
@@ -10,49 +8,105 @@ import {
   Sparkles,
   ArrowRight,
   Info,
+  KeyRound,
+  ArrowLeft,
 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { ThemeToggle } from '@/components/ThemeToggle'
 
+type Mode = 'login' | 'forgot' | 'reset'
+
 export default function Login() {
-  const { login, users, companies } = useApp()
+  const { login, requestPasswordReset, validateResetToken, resetPassword } = useApp()
   const navigate = useNavigate()
 
-  const [email, setEmail] = useState('admin@mestreafiliado.com')
-  const [password, setPassword] = useState('demo')
+  const [mode, setMode] = useState<Mode>('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // fluxo de redefinição
+  const [resetToken, setResetToken] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
-
-    const res = login(email, password)
-    setIsSubmitting(false)
-
-    if (res.success) {
+    try {
+      await login(email, password)
       toast.success('Login realizado com sucesso! Bem-vindo ao Mestre Afiliado.')
       navigate('/dashboard')
-    } else {
-      toast.error(res.message || 'Erro ao realizar login.')
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'E-mail ou senha inválidos. Verifique e tente novamente.'
+      toast.error(msg)
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  const handleQuickLogin = (demoEmail: string) => {
-    setEmail(demoEmail)
-    setPassword('demo')
-    const res = login(demoEmail, 'demo')
-    if (res.success) {
-      toast.success(`Acesso rápido autenticado como: ${demoEmail}`)
-      navigate('/dashboard')
-    } else {
-      toast.error(res.message)
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsSubmitting(true)
+    try {
+      const res = await requestPasswordReset(email)
+      if (res.emailSent) {
+        toast.success('Enviamos um token de redefinição para o seu e-mail.')
+      } else if (res.error) {
+        toast.warning(
+          'Solicitação registrada, mas o envio de e-mail falhou no servidor. Contate o suporte.',
+        )
+      } else {
+        // resposta neutra: não revela se o e-mail existe
+        toast.info('Se este e-mail estiver cadastrado, você receberá um token em instantes.')
+      }
+      setMode('reset')
+    } catch {
+      toast.error('Não foi possível solicitar a redefinição agora. Tente novamente.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleReset = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (newPassword.length < 8) {
+      toast.error('A nova senha deve ter no mínimo 8 caracteres.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error('As senhas não coincidem.')
+      return
+    }
+    setIsSubmitting(true)
+    try {
+      await validateResetToken(email, resetToken)
+    } catch {
+      toast.error('Token inválido ou expirado. Solicite um novo.')
+      setIsSubmitting(false)
+      return
+    }
+    try {
+      await resetPassword(email, resetToken, newPassword)
+      toast.success('Senha redefinida com sucesso! Faça login com a nova senha.')
+      setMode('login')
+      setPassword('')
+      setResetToken('')
+      setNewPassword('')
+      setConfirmPassword('')
+    } catch {
+      toast.error('Token inválido ou expirado. Solicite um novo.')
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -88,8 +142,8 @@ export default function Login() {
                 <p className="text-sm font-semibold mt-1">Multiempresa & Filiais</p>
               </div>
               <div className="p-3.5 rounded-lg border border-border bg-card shadow-2xs">
-                <p className="text-xs font-medium text-muted-foreground">Base Inicial Pronta</p>
-                <p className="text-sm font-semibold mt-1">Crystal Life Cadastrada</p>
+                <p className="text-xs font-medium text-muted-foreground">Persistência Real</p>
+                <p className="text-sm font-semibold mt-1">Banco de dados no servidor</p>
               </div>
               <div className="p-3.5 rounded-lg border border-border bg-card shadow-2xs">
                 <p className="text-xs font-medium text-muted-foreground">Controle Granular</p>
@@ -103,7 +157,10 @@ export default function Login() {
 
             <div className="flex items-center gap-2 text-xs text-muted-foreground pt-2">
               <Info className="h-4 w-4 text-primary shrink-0" />
-              <span>Ambiente autônomo com persistência local no navegador (localStorage).</span>
+              <span>
+                Dados sincronizados entre dispositivos via servidor seguro, com auditoria de
+                operações.
+              </span>
             </div>
           </div>
 
@@ -114,124 +171,194 @@ export default function Login() {
                 <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-xl shadow-xs">
                   M
                 </div>
-                <CardTitle className="text-xl font-bold">Acessar plataforma</CardTitle>
-                <CardDescription>
-                  Informe suas credenciais para entrar na sua empresa
-                </CardDescription>
+                {mode === 'login' && (
+                  <>
+                    <CardTitle className="text-xl font-bold">Acessar plataforma</CardTitle>
+                    <CardDescription>
+                      Informe suas credenciais para entrar na sua empresa
+                    </CardDescription>
+                  </>
+                )}
+                {mode === 'forgot' && (
+                  <>
+                    <CardTitle className="text-xl font-bold">Recuperar senha</CardTitle>
+                    <CardDescription>
+                      Informe seu e-mail cadastrado para receber um token de redefinição
+                    </CardDescription>
+                  </>
+                )}
+                {mode === 'reset' && (
+                  <>
+                    <CardTitle className="text-xl font-bold">Redefinir senha</CardTitle>
+                    <CardDescription>
+                      Digite o token recebido por e-mail e a nova senha
+                    </CardDescription>
+                  </>
+                )}
               </CardHeader>
 
               <CardContent className="space-y-4">
-                <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-                  <div className="space-y-2">
-                    <Label htmlFor="login-email">E-mail de acesso</Label>
-                    <div className="relative">
-                      <Mail className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        id="login-email"
-                        type="email"
-                        placeholder="seu.email@empresa.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                        autoComplete="username"
-                        className="pl-9"
-                      />
+                {mode === 'login' && (
+                  <form onSubmit={handleLogin} className="space-y-4" noValidate>
+                    <div className="space-y-2">
+                      <Label htmlFor="login-email">E-mail de acesso</Label>
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="login-email"
+                          type="email"
+                          placeholder="seu.email@empresa.com"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          required
+                          autoComplete="username"
+                          className="pl-9"
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="login-password">Senha</Label>
-                      <span className="text-[11px] text-muted-foreground">Senha demo: demo</span>
-                    </div>
-                    <div className="relative">
-                      <Lock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        id="login-password"
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="••••••••"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        required
-                        autoComplete="current-password"
-                        className="pl-9 pr-9"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="absolute right-0 top-0 h-9 w-9 text-muted-foreground hover:text-foreground"
-                        onClick={() => setShowPassword(!showPassword)}
-                        aria-label={showPassword ? 'Ocultar senha' : 'Exibir senha'}
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </div>
-                  </div>
-
-                  <Button type="submit" className="w-full" disabled={isSubmitting}>
-                    {isSubmitting ? 'Verificando...' : 'Entrar na Plataforma'}
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </Button>
-                </form>
-
-                {/* Quick login options for ease of testing */}
-                <div className="pt-4 border-t border-border">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                      <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-                      Acesso Rápido de Teste (Demo)
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      1 clique
-                    </Badge>
-                  </div>
-
-                  <p className="text-[11px] text-muted-foreground mb-3">
-                    Selecione um perfil de exemplo para testar permissões e isolamento:
-                  </p>
-
-                  <div className="space-y-1.5">
-                    {users.map((u) => {
-                      const userCompany = companies.find((c) => c.id === u.companyId)
-                      const isSuper = u.role === 'superadmin'
-
-                      return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="login-password">Senha</Label>
                         <button
-                          key={u.id}
                           type="button"
-                          aria-label={`Entrar como ${u.name} (${u.email})`}
-                          onClick={() => handleQuickLogin(u.email)}
-                          className="w-full flex items-center justify-between p-2 rounded-md border border-border/70 hover:border-primary/50 hover:bg-muted/40 transition-all text-left text-xs group"
+                          className="text-[11px] text-primary hover:underline"
+                          onClick={() => setMode('forgot')}
                         >
-                          <div className="flex flex-col truncate pr-2">
-                            <span className="font-medium text-foreground group-hover:text-primary transition-colors">
-                              {u.name}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground truncate">
-                              {u.email}
-                            </span>
-                          </div>
-                          <div className="shrink-0 flex flex-col items-end gap-0.5">
-                            <Badge
-                              variant={isSuper ? 'default' : 'secondary'}
-                              className="text-[9px] px-1.5 py-0 h-4"
-                            >
-                              {isSuper ? 'Superadmin' : userCompany?.name || 'Empresa'}
-                            </Badge>
-                            <span className="text-[9px] text-muted-foreground capitalize">
-                              {u.role.replace('_', ' ')}
-                            </span>
-                          </div>
+                          Esqueci minha senha
                         </button>
-                      )
-                    })}
-                  </div>
-                </div>
+                      </div>
+                      <div className="relative">
+                        <Lock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          placeholder="••••••••"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          required
+                          autoComplete="current-password"
+                          className="pl-9 pr-9"
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="absolute right-0 top-0 h-9 w-9 text-muted-foreground hover:text-foreground"
+                          onClick={() => setShowPassword(!showPassword)}
+                          aria-label={showPassword ? 'Ocultar senha' : 'Exibir senha'}
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+
+                    <Button type="submit" className="w-full" disabled={isSubmitting}>
+                      {isSubmitting ? 'Verificando...' : 'Entrar na Plataforma'}
+                      <ArrowRight className="ml-2 h-4 w-4" />
+                    </Button>
+                  </form>
+                )}
+
+                {mode === 'forgot' && (
+                  <form onSubmit={handleForgot} className="space-y-4" noValidate>
+                    <div className="space-y-2">
+                      <Label htmlFor="forgot-email">E-mail cadastrado</Label>
+                      <div className="relative">
+                        <Mail className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="forgot-email"
+                          type="email"
+                          placeholder="seu.email@empresa.com"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          required
+                          autoComplete="email"
+                          className="pl-9"
+                        />
+                      </div>
+                    </div>
+
+                    <Button type="submit" className="w-full" disabled={isSubmitting}>
+                      {isSubmitting ? 'Enviando...' : 'Enviar token por e-mail'}
+                      <KeyRound className="ml-2 h-4 w-4" />
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => setMode('login')}
+                    >
+                      <ArrowLeft className="mr-2 h-4 w-4" />
+                      Voltar para o login
+                    </Button>
+                  </form>
+                )}
+
+                {mode === 'reset' && (
+                  <form onSubmit={handleReset} className="space-y-4" noValidate>
+                    <div className="space-y-2">
+                      <Label htmlFor="reset-token">Token recebido por e-mail</Label>
+                      <Input
+                        id="reset-token"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Cole aqui o token"
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                        required
+                        autoComplete="one-time-code"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="reset-password">Nova senha</Label>
+                      <Input
+                        id="reset-password"
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="Mínimo de 8 caracteres"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="reset-confirm">Confirmar nova senha</Label>
+                      <Input
+                        id="reset-confirm"
+                        type={showPassword ? 'text' : 'password'}
+                        placeholder="Repita a nova senha"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                      />
+                    </div>
+
+                    <Button type="submit" className="w-full" disabled={isSubmitting}>
+                      {isSubmitting ? 'Redefinindo...' : 'Redefinir senha'}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full"
+                      onClick={() => setMode('login')}
+                    >
+                      <ArrowLeft className="mr-2 h-4 w-4" />
+                      Voltar para o login
+                    </Button>
+                  </form>
+                )}
               </CardContent>
             </Card>
           </div>

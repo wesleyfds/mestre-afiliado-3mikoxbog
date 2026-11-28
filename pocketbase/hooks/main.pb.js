@@ -10,8 +10,8 @@
 // Importante: callbacks do JSVM rodam em VM separada, então TODA a lógica fica
 // inline dentro de cada callback (nenhuma função/const global referenciada).
 
-const ENC_KEY_ENV = 'MA_ENCRYPTION_KEY' // 32 caracteres, definido via set_env
-const RESET_TTL_MINUTES = 30
+// Constantes de configuração (só podem ser lidas fora dos callbacks;
+// dentro deles, replique o valor literal — o JSVM roda callbacks em VM separada).
 
 // -------------------------------------------------------------------- health
 routerAdd('GET', '/backend/v1/health', (e) => {
@@ -43,7 +43,7 @@ routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
   rec.set('user', user.id)
   rec.set('tokenHash', $security.hs256(raw, 'ma-reset'))
   rec.set('used', false)
-  const expires = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000)
+  const expires = new Date(Date.now() + 30 * 60 * 1000) // 30 minutos
   rec.set('expiresAt', expires.toISOString())
   $app.save(rec)
 
@@ -77,9 +77,7 @@ routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
         '<p style="font-size:20px;font-family:monospace"><b>' +
         raw +
         '</b></p>' +
-        '<p>O token expira em ' +
-        RESET_TTL_MINUTES +
-        ' minutos. Se não foi você, ignore este e-mail.</p>',
+        '<p>O token expira em 30 minutos. Se não foi você, ignore este e-mail.</p>',
     })
     $app.newMailClient().send(message)
     emailSent = true
@@ -298,7 +296,7 @@ routerAdd('POST', '/backend/v1/integrations/{id}/credentials', (e) => {
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
   }
 
-  let key = $os.getenv(ENC_KEY_ENV) || ''
+  let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
   if (key.length !== 32) {
     // Deriva uma chave estável do segredo da instância quando a env não está
     // definida — a rota nunca falha, mas o recomendado é set_env(MA_ENCRYPTION_KEY).

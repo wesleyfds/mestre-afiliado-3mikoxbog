@@ -23,7 +23,6 @@ import {
   ShieldCheck,
   Check,
   Building,
-  RotateCcw,
   LucideIcon,
   ChevronsLeft,
   ChevronsRight,
@@ -72,7 +71,6 @@ export default function Layout() {
     isSuperAdmin,
     isModuleEnabledForActiveCompany,
     logout,
-    resetToInitialDemoData,
   } = useApp()
 
   const location = useLocation()
@@ -400,25 +398,15 @@ export default function Layout() {
             )}
           </Button>
 
-          {/* Reset Demo Data shortcut */}
+          {/* Status do servidor */}
           {!isSidebarCollapsed && (
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Deseja restaurar todos os dados para o padrão de demonstração inicial?',
-                  )
-                ) {
-                  resetToInitialDemoData()
-                  toast.success('Dados de demonstração restaurados!')
-                }
-              }}
-              className="w-full text-[11px] text-muted-foreground hover:text-foreground flex items-center justify-center gap-1.5 py-1 transition-colors"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Restaurar dados demo
-            </button>
+            <div className="w-full text-[11px] text-muted-foreground flex items-center justify-center gap-1.5 py-1">
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"
+                aria-hidden="true"
+              />
+              <span>Dados salvos no servidor</span>
+            </div>
           )}
         </div>
       </aside>
@@ -457,7 +445,7 @@ export default function Layout() {
 
           {/* Right Header items: Theme, Company Status badge, User Profile */}
           <div className="flex items-center gap-2">
-            {/* Quick demo switch helper */}
+            {/* Badge de sessão segura */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Badge
@@ -465,11 +453,11 @@ export default function Layout() {
                   className="hidden lg:flex items-center gap-1.5 text-xs font-normal py-1 border border-border"
                 >
                   <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-                  <span>Sessão Demo</span>
+                  <span>Sessão segura</span>
                 </Badge>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                Modo local: alterações salvas no navegador (localStorage)
+                Autenticado no servidor · dados sincronizados entre dispositivos
               </TooltipContent>
             </Tooltip>
 

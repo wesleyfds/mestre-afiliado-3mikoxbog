@@ -6,18 +6,8 @@
 // Importante: callbacks do JSVM rodam em VM separada, então TODA a lógica fica
 // inline dentro de cada callback (nenhuma função/const global).
 
-const AUDITED = [
-  'companies',
-  'branches',
-  'departments',
-  'plans',
-  'profiles',
-  'users',
-  'integrations',
-]
-
-AUDITED.forEach((name) => {
-  onRecordAfterCreateSuccess((e) => {
+const makeAuditedHandlers = (collectionName) => ({
+  afterCreate: (e) => {
     try {
       const rec = e.record
       const data = rec.publicExport ? rec.publicExport() : {}
@@ -38,9 +28,8 @@ AUDITED.forEach((name) => {
       console.warn('Falha ao gravar auditoria (create):', String(err))
     }
     e.next()
-  }, name)
-
-  onRecordAfterUpdateSuccess((e) => {
+  },
+  afterUpdate: (e) => {
     try {
       const rec = e.record
       const data = rec.publicExport ? rec.publicExport() : {}
@@ -61,9 +50,8 @@ AUDITED.forEach((name) => {
       console.warn('Falha ao gravar auditoria (update):', String(err))
     }
     e.next()
-  }, name)
-
-  onRecordAfterDeleteSuccess((e) => {
+  },
+  afterDelete: (e) => {
     try {
       const rec = e.record
       const data = rec.publicExport ? rec.publicExport() : {}
@@ -84,5 +72,22 @@ AUDITED.forEach((name) => {
       console.warn('Falha ao gravar auditoria (delete):', String(err))
     }
     e.next()
-  }, name)
+  },
+})
+
+const AUDITED = [
+  'companies',
+  'branches',
+  'departments',
+  'plans',
+  'profiles',
+  'users',
+  'integrations',
+]
+
+AUDITED.forEach((name) => {
+  const handlers = makeAuditedHandlers(name)
+  onRecordAfterCreateSuccess(handlers.afterCreate, name)
+  onRecordAfterUpdateSuccess(handlers.afterUpdate, name)
+  onRecordAfterDeleteSuccess(handlers.afterDelete, name)
 })
