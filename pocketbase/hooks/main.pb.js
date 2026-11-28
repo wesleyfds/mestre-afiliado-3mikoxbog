@@ -20,7 +20,7 @@ routerAdd('GET', '/backend/v1/health', (e) => {
 
 // ------------------------------------------------------ recuperação: solicitar
 routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
-  const body = e.readBody({ email: '' })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, { email: '' })
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -91,7 +91,10 @@ routerAdd('POST', '/backend/v1/auth/forgot-password', (e) => {
 
 // ----------------------------------------------------- recuperação: validar
 routerAdd('POST', '/backend/v1/auth/validate-reset-token', (e) => {
-  const body = e.readBody({ email: '', token: '' })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
+    email: '',
+    token: '',
+  })
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -130,7 +133,11 @@ routerAdd('POST', '/backend/v1/auth/validate-reset-token', (e) => {
 
 // ---------------------------------------------------- recuperação: redefinir
 routerAdd('POST', '/backend/v1/auth/reset-password', (e) => {
-  const body = e.readBody({ email: '', token: '', password: '' })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
+    email: '',
+    token: '',
+    password: '',
+  })
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -233,7 +240,10 @@ routerAdd('POST', '/backend/v1/auth/can', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
 
-  const body = e.readBody({ module: '', action: '' })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
+    module: '',
+    action: '',
+  })
   const moduleName = String(body.module || '')
   const action = String(body.action || 'view') // view|create|edit|delete|admin
   if (!moduleName) return e.json(400, { error: 'Informe o módulo.' })
@@ -290,7 +300,9 @@ routerAdd('POST', '/backend/v1/integrations/{id}/credentials', (e) => {
     return e.json(403, { error: 'Você não tem acesso a esta integração.' })
   }
 
-  const body = e.readBody({ credentials: null })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
+    credentials: null,
+  })
   const creds = body.credentials
   if (!creds || typeof creds !== 'object') {
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
@@ -369,7 +381,9 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
     return e.json(404, { error: 'Empresa não encontrada.' })
   }
 
-  const body = e.readBody({ credentials: null })
+  const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
+    credentials: null,
+  })
   const creds = body.credentials
   if (!creds || typeof creds !== 'object') {
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
