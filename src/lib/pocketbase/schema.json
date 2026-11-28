@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T14:15:42.865Z",
+  "generatedAt": "2026-11-28T17:31:36.844Z",
   "collections": [
     {
       "name": "users",
@@ -696,6 +696,217 @@
         }
       ],
       "indexes": []
+    },
+    {
+      "name": "wa_conversations",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "companyId",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "contactPhone",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "contactName",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lastMessageAt",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "lastMessagePreview",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aiPaused",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "humanTakenBy",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_wa_conv_company_contact ON wa_conversations (companyId, contactPhone)"
+      ]
+    },
+    {
+      "name": "wa_messages",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "companyId",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "conversation",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "wa_conversations"
+        },
+        {
+          "name": "direction",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["in", "out"]
+        },
+        {
+          "name": "senderType",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["contact", "ai", "human"]
+        },
+        {
+          "name": "waMessageId",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "type",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "deliveryStatus",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX idx_wa_msg_conversation ON wa_messages (conversation, created)"]
+    },
+    {
+      "name": "ai_agent_configs",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "view": "@request.auth.role = \"superadmin\" || companyId = @request.auth.companyId",
+        "create": "@request.auth.role = \"superadmin\" || (@request.auth.role = \"company_admin\" && companyId = @request.auth.companyId)",
+        "update": "@request.auth.role = \"superadmin\" || (@request.auth.role = \"company_admin\" && companyId = @request.auth.companyId)",
+        "delete": "@request.auth.role = \"superadmin\""
+      },
+      "fields": [
+        {
+          "name": "companyId",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "agentName",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "tone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "rules",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "knowledge",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_ai_cfg_company ON ai_agent_configs (companyId)"]
     }
   ]
 }
