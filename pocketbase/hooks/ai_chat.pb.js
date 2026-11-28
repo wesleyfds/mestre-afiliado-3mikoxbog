@@ -5,6 +5,10 @@
 // - POST /backend/v1/whatsapp/conversations/{id}/handoff → pausa/retoma a IA (aiPaused)
 // - POST /backend/v1/ai/test-chat                    → conversa de teste com o agente nativo
 // - POST /backend/v1/ai/persona                      → salva a persona em ai_agent_configs
+// Routes the frontend actually calls (kept in addition to the ones above):
+// - POST /backend/v1/ai/agent/chat                   → proxy de chat com o agente nativo
+// - GET/POST /backend/v1/ai/agent/persona            → lê/salva a persona em ai_agent_configs
+// - POST /backend/v1/whatsapp/conversations/{id}/reply → resposta manual do atendente
 //
 // IMPORTANTE: callbacks do JSVM rodam em VM separada — TODA a lógica fica
 // inline dentro de cada callback (nenhuma função/const global referenciada).
@@ -211,6 +215,37 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   return e.json(200, { reply: answer })
 })
 
+// ------------------------------------------- ler a persona do agente (GET)
+routerAdd('GET', '/backend/v1/ai/agent/persona', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  let companyId = String(auth.get('companyId') || '')
+  if (role === 'superadmin') {
+    const q = e.request.url.query()
+    const qs = String(q.get('companyId') || '')
+    if (qs) companyId = qs
+  }
+  if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para carregar a persona.' })
+
+  let rec
+  try {
+    rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
+  } catch {
+    rec = null
+  }
+  if (!rec) return e.json(200, { agentName: '', tone: '', salesRules: '', handoffRules: '' })
+
+  return e.json(200, {
+    agentName: rec.getString('agentName') || '',
+    tone: rec.getString('tone') || '',
+    // rules é um único campo no banco: mantém compatível com o editor (venda+handoff)
+    salesRules: rec.getString('rules') || '',
+    handoffRules: '',
+  })
+})
+
 // ------------------------------------------------ salvar a persona do agente
 routerAdd('POST', '/backend/v1/ai/persona', (e) => {
   const auth = e.auth
@@ -262,4 +297,257 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
       knowledge: rec.getString('knowledge'),
     },
   })
+})
+
+// Route the editor calls: same logic as /backend/v1/ai/persona, aliased under
+// /ai/agent/persona to keep a single source of truth (the save handler runs
+// inline again — JSVM callbacks cannot share top-level functions).
+routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (role !== 'superadmin' && role !== 'company_admin') {
+    return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
+  }
+
+  const body = e.readBody({
+    companyId: '',
+    agentName: '',
+    tone: '',
+    salesRules: '',
+    handoffRules: '',
+    rules: '',
+    knowledge: '',
+  })
+  let companyId = String(auth.get('companyId') || '')
+  if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
+  if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
+
+  // O editor tem dois blocos (venda e handoff): ambos caem no campo único
+  // "rules" do banco, separados por um título — o webhook manda os dois juntos.
+  let rules = String(body.rules || '')
+  if (String(body.salesRules || '').trim()) {
+    rules = (rules ? rules + '\n' : '') + String(body.salesRules).trim()
+  }
+  if (String(body.handoffRules || '').trim()) {
+    rules =
+      (rules ? rules + '\n' : '') +
+      'Quando escalar para humano: ' +
+      String(body.handoffRules).trim()
+  }
+
+  let rec
+  try {
+    rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
+  } catch {
+    rec = null
+  }
+  if (!rec) {
+    rec = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
+    rec.set('companyId', companyId)
+  }
+  rec.set('agentName', String(body.agentName || ''))
+  rec.set('tone', String(body.tone || ''))
+  rec.set('rules', rules)
+  rec.set('knowledge', String(body.knowledge || ''))
+  $app.save(rec)
+
+  const log = new Record($app.findCollectionByNameOrId('audit_logs'))
+  log.set('collection', 'ai_agent_configs')
+  log.set('recordId', rec.id)
+  log.set('action', 'update')
+  log.set('companyId', companyId)
+  log.set('actorId', auth.id)
+  log.set('actorEmail', auth.email())
+  log.set('details', { operation: 'ai_persona_saved' })
+  $app.save(log)
+
+  return e.json(200, {
+    ok: true,
+    config: {
+      id: rec.id,
+      agentName: rec.getString('agentName'),
+      tone: rec.getString('tone'),
+      rules: rec.getString('rules'),
+      knowledge: rec.getString('knowledge'),
+    },
+  })
+})
+
+// -------------------------------- chat de teste (rota chamada pelo frontend)
+routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const body = e.readBody({ message: '', companyId: '' })
+  const message = String(body.message || '').trim()
+  if (!message) return e.json(400, { error: 'Digite uma mensagem para testar o agente.' })
+
+  const role = auth.get('role') || ''
+  let companyId = String(auth.get('companyId') || '')
+  if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
+  if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para testar o agente.' })
+
+  // Persona salva da empresa (igual à usada pelo webhook).
+  let persona = ''
+  try {
+    const cfgRec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
+      c: companyId,
+    })
+    if (cfgRec) {
+      const parts = []
+      const agentName = cfgRec.getString('agentName') || ''
+      const tone = cfgRec.getString('tone') || ''
+      const rules = cfgRec.getString('rules') || ''
+      const knowledge = cfgRec.getString('knowledge') || ''
+      if (agentName) parts.push('Seu nome é ' + agentName + '.')
+      if (tone) parts.push('Estilo de conversa: ' + tone)
+      if (rules) parts.push('Regras de atendimento: ' + rules)
+      if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
+      persona = parts.join('\n\n')
+    }
+  } catch (err) {
+    console.error('[ai] falha carregando config do agente:', String(err))
+  }
+
+  let answer = ''
+  try {
+    const result = $ai.agent('ma-vendedor-hest').chat({
+      user_id: 'test-' + companyId + '-' + auth.id,
+      message: message,
+      system: persona || undefined,
+    })
+    answer = String((result && result.content) || '').trim()
+  } catch (err) {
+    return e.json(502, { error: 'O agente de IA não respondeu: ' + String(err) })
+  }
+  if (!answer) {
+    return e.json(502, { error: 'O agente de IA retornou uma resposta vazia.' })
+  }
+
+  return e.json(200, { reply: answer })
+})
+
+// -------------------------------- resposta manual do atendente (Graph API real)
+routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/reply', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (
+    role !== 'superadmin' &&
+    role !== 'company_admin' &&
+    role !== 'attendant' &&
+    role !== 'support_supervisor'
+  ) {
+    return e.json(403, { error: 'Sem permissão para responder atendimentos.' })
+  }
+
+  let conv
+  try {
+    conv = $app.findRecordById('wa_conversations', e.request.pathValue('id'))
+  } catch {
+    return e.json(404, { error: 'Conversa não encontrada.' })
+  }
+  if (role !== 'superadmin' && conv.get('companyId') !== auth.get('companyId')) {
+    return e.json(403, { error: 'Conversa pertence a outra empresa.' })
+  }
+
+  const body = e.readBody({ text: '' })
+  const text = String(body.text || '').trim()
+  if (!text) return e.json(400, { error: 'Digite a mensagem para o cliente.' })
+
+  const companyId = String(conv.get('companyId') || '')
+
+  let integ
+  try {
+    integ = $app.findFirstRecordByFilter(
+      'integrations',
+      "companyId = {:c} && provider = 'whatsapp_cloud'",
+      { c: companyId },
+    )
+  } catch {
+    return e.json(400, { error: 'Integração WhatsApp Cloud API não encontrada para esta empresa.' })
+  }
+
+  let accessToken = ''
+  let phoneNumberId = ''
+  try {
+    const credRec = $app.findFirstRecordByFilter('integration_credentials', 'integration = {:i}', {
+      i: integ.id,
+    })
+    let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
+    if (key.length !== 32) {
+      key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+    }
+    const payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key))
+    accessToken = String(payload.accessToken || '')
+    phoneNumberId = String(payload.phoneNumberId || '')
+  } catch (err) {
+    return e.json(400, {
+      error:
+        'Credenciais não salvas. Preencha e salve o formulário antes de responder. (' +
+        String(err) +
+        ')',
+    })
+  }
+  if (!accessToken || !phoneNumberId) {
+    return e.json(400, {
+      error: 'Token de acesso ou Phone Number ID ausentes nas credenciais salvas.',
+    })
+  }
+
+  let res = null
+  try {
+    res = $http.send({
+      url: 'https://graph.facebook.com/v23.0/' + phoneNumberId + '/messages',
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + accessToken,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: String(conv.get('contactPhone') || ''),
+        type: 'text',
+        text: { preview_url: false, body: text },
+      }),
+      timeout: 15,
+    })
+  } catch (err) {
+    return e.json(502, { ok: false, error: 'Falha de rede ao chamar a Graph API: ' + String(err) })
+  }
+
+  const sent = res && res.statusCode >= 200 && res.statusCode < 300
+  if (!sent) {
+    let raw = ''
+    try {
+      raw = String(JSON.parse(res.raw).error.message || '')
+    } catch {
+      raw = String(res.raw || '').slice(0, 300)
+    }
+    return e.json(200, {
+      ok: false,
+      status: res.statusCode,
+      error: raw || 'A Meta recusou o envio.',
+    })
+  }
+
+  const rec = new Record($app.findCollectionByNameOrId('wa_messages'))
+  rec.set('companyId', companyId)
+  rec.set('conversation', conv.id)
+  rec.set('direction', 'out')
+  rec.set('senderType', 'human')
+  rec.set('type', 'text')
+  rec.set('body', text)
+  rec.set('deliveryStatus', 'sent')
+  $app.save(rec)
+
+  conv.set('lastMessageAt', new Date().toISOString())
+  conv.set('lastMessagePreview', String(text).slice(0, 200))
+  $app.save(conv)
+
+  return e.json(200, { ok: true })
 })

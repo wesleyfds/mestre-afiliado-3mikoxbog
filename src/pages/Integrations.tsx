@@ -310,7 +310,6 @@ export default function Integrations() {
                   <Unplug className="mr-1.5 h-3.5 w-3.5" />
                   Desconectar
                 </Button>
->>>>>>>
                 <Button
                   type="button"
                   variant="outline"

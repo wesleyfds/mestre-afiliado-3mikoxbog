@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { RecordSubscription } from 'pocketbase'
 import { Bot, Loader2, MessageCircle, RefreshCw, Send, UserCheck } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
