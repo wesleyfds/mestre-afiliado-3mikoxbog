@@ -33,10 +33,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
+
+// Rotas de configuração por módulo: os módulos ainda não construídos abrem
+// o modal honesto "este módulo ainda não tem configuração".
+const MODULE_CONFIG_ROUTES: Record<string, string> = {
+  whatsapp_cloud: '/atendimento',
+  hest: '/atendimento',
+  openai: '/ia',
+  n8n: '/automacoes',
+  instagram: '/redes-sociais',
+  facebook: '/redes-sociais',
+  gmail: '/integracoes',
+  google_calendar: '/integracoes',
+  google_drive: '/integracoes',
+  meta_ads: '/trafego-pago',
+  google_ads: '/trafego-pago',
+}
 
 export default function Integrations() {
   const { integrations, companies, currentUser, updateIntegrationCredentials } = useApp()
+  const navigate = useNavigate()
 
   const activeCompany =
     companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
@@ -57,6 +75,13 @@ export default function Integrations() {
   })
 
   const handleOpenConfig = (item: IntegrationItem) => {
+    // Cada módulo abre a SUA configuração; os que ainda não têm tela própria
+    // recebem o modal honesto "este módulo ainda não tem configuração".
+    const route = MODULE_CONFIG_ROUTES[item.provider]
+    if (route && route !== '/integracoes') {
+      navigate(route)
+      return
+    }
     setSelectedInteg(item)
     setIsModalOpen(true)
   }
@@ -265,12 +290,12 @@ export default function Integrations() {
               <div className="p-3 rounded-lg border border-border bg-card text-[11px] text-muted-foreground space-y-1.5">
                 <p className="font-semibold text-foreground flex items-center gap-1.5">
                   <Info className="h-3.5 w-3.5 text-primary" />
-                  Aviso de Próxima Fase (Fase 1 e 2)
+                  Módulo sem configuração própria
                 </p>
                 <p>
-                  A inserção de tokens reais do Meta Graph API, WhatsApp Business API e webhooks do
-                  n8n será habilitada após a conexão do backend dedicado. Neste momento, o conector
-                  permanece isolado.
+                  Este módulo ainda não tem configuração: quando a tela do módulo for construída, o
+                  botão "Configurar" abrirá a configuração específica dele (chaves de API, webhook,
+                  parâmetros de autenticação) em vez deste aviso.
                 </p>
               </div>
 
@@ -285,6 +310,7 @@ export default function Integrations() {
                   <Unplug className="mr-1.5 h-3.5 w-3.5" />
                   Desconectar
                 </Button>
+>>>>>>>
                 <Button
                   type="button"
                   variant="outline"

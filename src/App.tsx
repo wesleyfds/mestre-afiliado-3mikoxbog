@@ -18,8 +18,6 @@ import NotFound from '@/pages/NotFound'
 
 // Future module placeholders as clearly marked in development
 import {
-  AttendancePage,
-  AIPage,
   CRMPage,
   AutomationsPage,
   SalesOrdersPage,
@@ -27,6 +25,8 @@ import {
   PaidTrafficPage,
   AdvancedReportsPage,
 } from '@/pages/FutureModules'
+import { AttendancePage } from '@/pages/Attendance'
+import { AIPage } from '@/pages/AI'
 
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>

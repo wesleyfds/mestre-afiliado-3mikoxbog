@@ -1,0 +1,319 @@
+import { useEffect, useRef, useState } from 'react'
+import { Bot, Loader2, RefreshCw, Save, Send, Sparkles, User } from 'lucide-react'
+import { useApp } from '@/context/AppContext'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+import pb from '@/lib/pocketbase/client'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+
+interface AgentPersona {
+  agentName: string
+  tone: string
+  salesRules: string
+  handoffRules: string
+}
+
+interface ChatMsg {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+const emptyPersona: AgentPersona = {
+  agentName: 'Vendedor HEST',
+  tone: '',
+  salesRules: '',
+  handoffRules: '',
+}
+
+export const AIPage: React.FC = () => {
+  const { currentUser } = useApp()
+
+  const [persona, setPersona] = useState<AgentPersona | null>(null)
+  const [personaLoading, setPersonaLoading] = useState(true)
+  const [savingPersona, setSavingPersona] = useState(false)
+
+  const [input, setInput] = useState('')
+  const [chatHistory, setChatHistory] = useState<ChatMsg[]>([])
+  const [waitingReply, setWaitingReply] = useState(false)
+  const [chatError, setChatError] = useState<string | null>(null)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const load = async () => {
+      setPersonaLoading(true)
+      try {
+        const res = (await pb.send('/backend/v1/ai/agent/persona', {
+          method: 'GET',
+        })) as AgentPersona
+        setPersona({ ...emptyPersona, ...(res || {}) })
+      } catch (e) {
+        setPersona(emptyPersona)
+        toast.error(getErrorMessage(e))
+      } finally {
+        setPersonaLoading(false)
+      }
+    }
+    load()
+  }, [])
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+  }, [chatHistory, waitingReply])
+
+  const handleSavePersona = async () => {
+    if (!persona) return
+    setSavingPersona(true)
+    try {
+      await pb.send('/backend/v1/ai/agent/persona', {
+        method: 'POST',
+        body: persona,
+      })
+      toast.success('Persona do agente salva.')
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    } finally {
+      setSavingPersona(false)
+    }
+  }
+
+  const handleSend = async () => {
+    const text = input.trim()
+    if (!text || waitingReply) return
+    setInput('')
+    setChatError(null)
+    const nextHistory: ChatMsg[] = [...chatHistory, { role: 'user', content: text }]
+    setChatHistory(nextHistory)
+    setWaitingReply(true)
+    try {
+      const res = (await pb.send('/backend/v1/ai/agent/chat', {
+        method: 'POST',
+        body: { message: text },
+      })) as { reply?: string }
+      if (!res.reply) throw new Error('O agente não retornou resposta.')
+      setChatHistory((prev) => [...prev, { role: 'assistant', content: res.reply as string }])
+    } catch (e) {
+      const msg = getErrorMessage(e)
+      setChatError(msg)
+      toast.error(msg)
+      // remove a mensagem do usuário que ficou sem resposta? não — mantém honesto
+      setChatHistory(nextHistory)
+    } finally {
+      setWaitingReply(false)
+    }
+  }
+
+  if (!currentUser) return null
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <Sparkles className="h-6 w-6 text-primary" />
+            Inteligência Artificial
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Agente de vendas nativo (ma-vendedor-hest): converse no chat de teste e ajuste a
+            persona.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* chat de teste */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Bot className="h-4 w-4 text-primary" />
+              Chat de teste com o agente
+            </CardTitle>
+            <CardDescription className="text-xs">
+              As respostas vêm do agente real — erros de rede ou da IA são exibidos, nunca
+              simulados.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <ScrollArea className="h-[360px] pr-2" ref={undefined}>
+              <div ref={scrollRef} className="space-y-3 h-[360px] overflow-y-auto pr-2">
+                {chatHistory.length === 0 && !waitingReply && !chatError ? (
+                  <p className="text-xs text-muted-foreground pt-2">
+                    Envie uma mensagem: o agente responde como um vendedor humano da HEST.
+                  </p>
+                ) : (
+                  <ul className="space-y-3">
+                    {chatHistory.map((m, idx) => (
+                      <li
+                        key={idx}
+                        className={cn(
+                          'flex gap-2',
+                          m.role === 'user' ? 'justify-end' : 'justify-start',
+                        )}
+                      >
+                        {m.role === 'assistant' && (
+                          <span className="shrink-0 mt-0.5">
+                            <Bot className="h-4 w-4 text-primary" />
+                          </span>
+                        )}
+                        <div
+                          className={cn(
+                            'max-w-[80%] rounded-xl px-3 py-2 text-xs whitespace-pre-wrap',
+                            m.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted',
+                          )}
+                        >
+                          {m.content}
+                        </div>
+                        {m.role === 'user' && (
+                          <span className="shrink-0 mt-0.5">
+                            <User className="h-4 w-4 text-muted-foreground" />
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {waitingReply && (
+                  <p className="text-xs text-muted-foreground flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Agente digitando…
+                  </p>
+                )}
+                {chatError && (
+                  <p className="text-xs text-red-600 dark:text-red-400" role="alert">
+                    {chatError}
+                  </p>
+                )}
+              </div>
+            </ScrollArea>
+
+            <div className="flex gap-2">
+              <Input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+                placeholder="Escreva como se fosse um cliente interessado…"
+                className="text-xs h-9"
+                aria-label="Mensagem para o agente"
+              />
+              <Button
+                size="sm"
+                className="h-9"
+                onClick={handleSend}
+                disabled={waitingReply || !input.trim()}
+              >
+                {waitingReply ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span className="sr-only">Enviar mensagem</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9"
+                aria-label="Limpar conversa"
+                onClick={() => {
+                  setChatHistory([])
+                  setChatError(null)
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* editor de persona */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Persona do agente (ai_agent_configs)</CardTitle>
+            <CardDescription className="text-xs">
+              Salva no servidor e usada nas respostas do WhatsApp e do chat de teste.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {personaLoading || !persona ? (
+              <div className="space-y-3">
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-20 w-full" />
+                <Skeleton className="h-20 w-full" />
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ai-agent-name">Nome do vendedor</Label>
+                  <Input
+                    id="ai-agent-name"
+                    value={persona.agentName}
+                    onChange={(e) =>
+                      setPersona((p) => (p ? { ...p, agentName: e.target.value } : p))
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ai-agent-tone">Tom de voz</Label>
+                  <Textarea
+                    id="ai-agent-tone"
+                    rows={2}
+                    placeholder="Ex.: informal, simpático, fala como gente, usa o nome do cliente…"
+                    value={persona.tone}
+                    onChange={(e) => setPersona((p) => (p ? { ...p, tone: e.target.value } : p))}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ai-agent-rules">Regras de venda</Label>
+                  <Textarea
+                    id="ai-agent-rules"
+                    rows={4}
+                    placeholder="Ex.: nunca inventar preço; oferecer o catálogo da HEST; sempre tentar fechar pelo WhatsApp…"
+                    value={persona.salesRules}
+                    onChange={(e) =>
+                      setPersona((p) => (p ? { ...p, salesRules: e.target.value } : p))
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ai-agent-handoff">Quando escalar para humano</Label>
+                  <Textarea
+                    id="ai-agent-handoff"
+                    rows={3}
+                    placeholder="Ex.: reclamação, negociação de desconto, cliente pede atendente…"
+                    value={persona.handoffRules}
+                    onChange={(e) =>
+                      setPersona((p) => (p ? { ...p, handoffRules: e.target.value } : p))
+                    }
+                  />
+                </div>
+                <Button
+                  onClick={handleSavePersona}
+                  disabled={savingPersona}
+                  className="text-xs h-9"
+                >
+                  {savingPersona ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Salvar persona
+                </Button>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}

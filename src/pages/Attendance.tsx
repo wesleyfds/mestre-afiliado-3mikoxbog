@@ -1,0 +1,356 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Phone,
+  RefreshCw,
+  Save,
+} from 'lucide-react'
+import { useApp } from '@/context/AppContext'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
+import pb from '@/lib/pocketbase/client'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { toast } from 'sonner'
+import { cn } from '@/lib/utils'
+import ConversationsSection from '@/pages/attendance/ConversationsSection'
+
+const SUGGESTED_VERIFY_TOKEN = 'crystal-webhook-2026'
+const META_PANEL_URL =
+  'https://developers.facebook.com/docs/whatsapp/cloud-api/get-started' as const
+
+interface WhatsAppCredentials {
+  accessToken: string
+  phoneNumberId: string
+  wabaId: string
+  verifyToken: string
+}
+
+interface TestResult {
+  ok: boolean
+  displayPhoneNumber?: string
+  verifiedName?: string
+  error?: string
+}
+
+const emptyCredentials: WhatsAppCredentials = {
+  accessToken: '',
+  phoneNumberId: '1524813077381022',
+  wabaId: '1447869230325638',
+  verifyToken: SUGGESTED_VERIFY_TOKEN,
+}
+
+export const AttendancePage: React.FC = () => {
+  const { currentUser, integrations } = useApp()
+
+  const companyId = currentUser?.companyId || ''
+  const whatsappIntegration = useMemo(
+    () => integrations.find((i) => i.provider === 'whatsapp_cloud') || null,
+    [integrations],
+  )
+
+  const [creds, setCreds] = useState<WhatsAppCredentials>(emptyCredentials)
+  const [savingCreds, setSavingCreds] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<TestResult | null>(null)
+
+  const handleSaveCredentials = async () => {
+    if (!whatsappIntegration) {
+      toast.error('Integração WhatsApp Cloud API não encontrada para esta empresa.')
+      return
+    }
+    if (!creds.accessToken.trim()) {
+      toast.error('Cole o token de acesso da Meta antes de salvar.')
+      return
+    }
+    setSavingCreds(true)
+    try {
+      await pb.send(`/backend/v1/integrations/${whatsappIntegration.id}/credentials`, {
+        method: 'POST',
+        body: {
+          credentials: {
+            accessToken: creds.accessToken.trim(),
+            phoneNumberId: creds.phoneNumberId.trim(),
+            wabaId: creds.wabaId.trim(),
+            verifyToken: creds.verifyToken.trim(),
+          },
+        },
+      })
+      toast.success('Credenciais salvas e criptografadas no servidor (AES-256).')
+    } catch (e) {
+      toast.error(getErrorMessage(e))
+    } finally {
+      setSavingCreds(false)
+    }
+  }
+
+  const handleTestConnection = async () => {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const res = (await pb.send('/backend/v1/whatsapp/test-connection', {
+        method: 'POST',
+        body: {
+          credentials: {
+            accessToken: creds.accessToken.trim(),
+            phoneNumberId: creds.phoneNumberId.trim(),
+          },
+        },
+      })) as TestResult & { ok: boolean }
+      if (res.ok) {
+        setTestResult({ ok: true, ...res })
+        toast.success('Conectado à Meta com sucesso.')
+      } else {
+        setTestResult({ ok: false, error: res.error || 'A Meta recusou a requisição.' })
+        toast.error(res.error || 'A Meta recusou a requisição.')
+      }
+    } catch (e) {
+      const msg = getErrorMessage(e)
+      setTestResult({ ok: false, error: msg })
+      toast.error(msg)
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const webhookUrl = companyId ? `${pb.baseUrl}/backend/v1/whatsapp/webhook/${companyId}` : ''
+
+  const copyWebhookUrl = async () => {
+    if (!webhookUrl) return
+    try {
+      await navigator.clipboard.writeText(webhookUrl)
+      toast.success('URL do webhook copiada.')
+    } catch {
+      toast.error('Não foi possível copiar. Copie manualmente: ' + webhookUrl)
+    }
+  }
+
+  if (!currentUser) return null
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <MessageCircle className="h-6 w-6 text-primary" />
+            Atendimento
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Configuração do WhatsApp Cloud API da empresa e conversas recebidas pelo webhook.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* credenciais */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-primary" />
+              Credenciais WhatsApp Cloud API
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Salvas criptografadas no servidor (AES-256) e usadas pelo webhook para responder.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-token">Token de acesso da Meta (System User)</Label>
+              <Input
+                id="wa-token"
+                type="password"
+                autoComplete="off"
+                placeholder="Cole o token gerado em developers.facebook.com → System Users"
+                value={creds.accessToken}
+                onChange={(e) => setCreds((c) => ({ ...c, accessToken: e.target.value }))}
+              />
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="wa-phone-id">Phone Number ID</Label>
+                <Input
+                  id="wa-phone-id"
+                  inputMode="numeric"
+                  value={creds.phoneNumberId}
+                  onChange={(e) => setCreds((c) => ({ ...c, phoneNumberId: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="wa-waba-id">WABA ID</Label>
+                <Input
+                  id="wa-waba-id"
+                  inputMode="numeric"
+                  value={creds.wabaId}
+                  onChange={(e) => setCreds((c) => ({ ...c, wabaId: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-verify-token">Verify token do webhook</Label>
+              <Input
+                id="wa-verify-token"
+                autoComplete="off"
+                value={creds.verifyToken}
+                onChange={(e) => setCreds((c) => ({ ...c, verifyToken: e.target.value }))}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Use exatamente o mesmo valor que será cadastrado no painel da Meta.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                onClick={handleSaveCredentials}
+                disabled={savingCreds}
+                className="text-xs h-9"
+              >
+                {savingCreds ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Salvar credenciais
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleTestConnection}
+                disabled={testing || !creds.phoneNumberId.trim()}
+                className="text-xs h-9"
+              >
+                {testing ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Phone className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Testar conexão
+              </Button>
+            </div>
+
+            {testResult && (
+              <div
+                role="status"
+                className={cn(
+                  'p-3 rounded-lg border text-xs space-y-1',
+                  testResult.ok
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
+                )}
+              >
+                {testResult.ok ? (
+                  <>
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" /> Conectado
+                    </p>
+                    <p>
+                      Número: {testResult.displayPhoneNumber || '—'}
+                      {testResult.verifiedName ? ` · ${testResult.verifiedName}` : ''}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4" /> Falha na conexão
+                    </p>
+                    <p className="break-words">{testResult.error}</p>
+                  </>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* webhook */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Link2 className="h-4 w-4 text-primary" />
+              Webhook da Meta
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Cadastre esta URL no painel da Meta para receber as mensagens aqui.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="wa-webhook-url">Callback URL</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="wa-webhook-url"
+                  readOnly
+                  value={webhookUrl}
+                  className="text-[11px] font-mono"
+                />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Copiar URL do webhook"
+                  onClick={copyWebhookUrl}
+                  disabled={!webhookUrl}
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <p className="font-semibold text-foreground flex items-center gap-1.5">
+                <ExternalLink className="h-3.5 w-3.5 text-primary" />
+                Como cadastrar no painel da Meta
+              </p>
+              <ol className="list-decimal list-inside space-y-1 text-muted-foreground">
+                <li>
+                  Acesse{' '}
+                  <a
+                    href={META_PANEL_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary underline underline-offset-2"
+                  >
+                    developers.facebook.com → WhatsApp → Configuration
+                  </a>
+                  .
+                </li>
+                <li>
+                  Em <strong>Callback URL</strong>, cole a URL acima e, em{' '}
+                  <strong>Verify token</strong>, cole o mesmo valor do campo verify token salvo
+                  acima.
+                </li>
+                <li>
+                  Clique em <strong>Verify and save</strong> — a Meta chama a URL com{' '}
+                  <code>hub.challenge</code> e a verificação deve responder 200.
+                </li>
+                <li>
+                  Em <strong>Webhook fields</strong>, assine o campo <strong>messages</strong> para
+                  começar a receber as conversas.
+                </li>
+              </ol>
+            </div>
+
+            <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs space-y-1">
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4" /> Aviso sobre o ambiente de teste
+              </p>
+              <p>
+                O token de teste expira em ~24h e o número é de teste da Meta: respostas dadas pelo
+                celular não chegam ao webhook — apenas mensagens enviadas ao número de destino
+                cadastrado no painel da Meta.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* conversas */}
+      {companyId && <ConversationsSection companyId={companyId} />}
+    </div>
+  )
+}
