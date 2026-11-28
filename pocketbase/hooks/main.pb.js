@@ -341,6 +341,106 @@ routerAdd('POST', '/backend/v1/integrations/{id}/credentials', (e) => {
   })
 })
 
+// --------------------------------------- upsert de credenciais por empresa
+// Salva as credenciais da empresa ATIVA (do seletor do superadmin ou da própria
+// empresa do usuário). Se o registro de integração do provider não existir para
+// a empresa, ele é criado automaticamente — a tela de credenciais nunca falha
+// por falta do registro.
+routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/credentials', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (role !== 'superadmin' && role !== 'company_admin') {
+    return e.json(403, { error: 'Apenas administradores podem configurar credenciais.' })
+  }
+
+  const companyId = e.request.pathValue('companyId')
+  const provider = e.request.pathValue('provider')
+
+  // Isolamento: superadmin escolhe a empresa em exibição; os demais só a própria.
+  if (role !== 'superadmin' && String(auth.get('companyId') || '') !== companyId) {
+    return e.json(403, { error: 'Você não tem acesso a esta empresa.' })
+  }
+
+  try {
+    $app.findRecordById('companies', companyId)
+  } catch {
+    return e.json(404, { error: 'Empresa não encontrada.' })
+  }
+
+  const body = e.readBody({ credentials: null })
+  const creds = body.credentials
+  if (!creds || typeof creds !== 'object') {
+    return e.json(400, { error: 'Envie o objeto de credenciais.' })
+  }
+
+  let integ
+  let createdIntegration = false
+  try {
+    integ = $app.findFirstRecordByFilter('integrations', 'companyId = {:c} && provider = {:p}', {
+      c: companyId,
+      p: provider,
+    })
+  } catch {
+    createdIntegration = true
+    // Upsert: cria o registro de integração se ainda não existir.
+    integ = new Record($app.findCollectionByNameOrId('integrations'))
+    integ.set('companyId', companyId)
+    integ.set('provider', provider)
+    integ.set('name', 'WhatsApp Cloud API')
+    integ.set('category', 'mensageria')
+    integ.set('description', 'Integração do WhatsApp Cloud API (mensagens e webhook).')
+    integ.set('status', 'not_configured')
+    integ.set('credentialsConfigured', false)
+    $app.save(integ)
+  }
+
+  // Criptografa e grava as credenciais (upsert em integration_credentials).
+  let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
+  if (key.length !== 32) {
+    key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+  }
+  const cipher = $security.encrypt(JSON.stringify(creds), key)
+
+  let credRec
+  try {
+    credRec = $app.findFirstRecordByFilter('integration_credentials', 'integration = {:i}', {
+      i: integ.id,
+    })
+  } catch {
+    credRec = new Record($app.findCollectionByNameOrId('integration_credentials'))
+    credRec.set('integration', integ.id)
+    credRec.set('company', companyId)
+  }
+  credRec.set('encryptedPayload', cipher)
+  credRec.set('encryptionAlgo', 'AES-256-GCM')
+  $app.save(credRec)
+
+  integ.set('credentialsConfigured', true)
+  integ.set('credentialsSummary', 'Credenciais salvas (criptografadas no servidor)')
+  integ.set('status', 'connected')
+  $app.save(integ)
+
+  const log = new Record($app.findCollectionByNameOrId('audit_logs'))
+  log.set('collection', 'integrations')
+  log.set('recordId', integ.id)
+  log.set('action', createdIntegration ? 'create' : 'update')
+  log.set('companyId', companyId)
+  log.set('actorId', auth.id)
+  log.set('actorEmail', auth.email())
+  log.set('details', { operation: 'credentials_upserted', provider: provider })
+  $app.save(log)
+
+  return e.json(200, {
+    ok: true,
+    integrationId: integ.id,
+    created: createdIntegration,
+    credentialsConfigured: true,
+    credentialsSummary: integ.get('credentialsSummary'),
+  })
+})
+
 // Teste de isolamento multiempresa (usado pelos testes reais do run): um token
 // válido tentando ler integração de outra empresa é recusado aqui.
 routerAdd('GET', '/backend/v1/integrations/{id}', (e) => {

@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import {
   AlertTriangle,
-  Bot,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -10,10 +9,10 @@ import {
   Loader2,
   MessageCircle,
   Phone,
-  RefreshCw,
   Save,
 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
+import { useActiveCompany } from '@/hooks/useActiveCompany'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import pb from '@/lib/pocketbase/client'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -50,13 +49,11 @@ const emptyCredentials: WhatsAppCredentials = {
 }
 
 export const AttendancePage: React.FC = () => {
-  const { currentUser, integrations } = useApp()
+  const { currentUser } = useApp()
+  const { activeCompany } = useActiveCompany()
 
-  const companyId = currentUser?.companyId || ''
-  const whatsappIntegration = useMemo(
-    () => integrations.find((i) => i.provider === 'whatsapp_cloud') || null,
-    [integrations],
-  )
+  // Empresa em exibição (seletor do superadmin) — não a empresa do usuário logado.
+  const companyId = activeCompany?.id || ''
 
   const [creds, setCreds] = useState<WhatsAppCredentials>(emptyCredentials)
   const [savingCreds, setSavingCreds] = useState(false)
@@ -64,8 +61,8 @@ export const AttendancePage: React.FC = () => {
   const [testResult, setTestResult] = useState<TestResult | null>(null)
 
   const handleSaveCredentials = async () => {
-    if (!whatsappIntegration) {
-      toast.error('Integração WhatsApp Cloud API não encontrada para esta empresa.')
+    if (!companyId) {
+      toast.error('Selecione uma empresa antes de salvar as credenciais.')
       return
     }
     if (!creds.accessToken.trim()) {
@@ -74,7 +71,9 @@ export const AttendancePage: React.FC = () => {
     }
     setSavingCreds(true)
     try {
-      await pb.send(`/backend/v1/integrations/${whatsappIntegration.id}/credentials`, {
+      // Upsert no servidor: cria a integração WhatsApp Cloud API da empresa se
+      // ainda não existir; atualiza se já existir (sem duplicar).
+      await pb.send(`/backend/v1/companies/${companyId}/integrations/whatsapp_cloud/credentials`, {
         method: 'POST',
         body: {
           credentials: {
@@ -100,6 +99,7 @@ export const AttendancePage: React.FC = () => {
       const res = (await pb.send('/backend/v1/whatsapp/test-connection', {
         method: 'POST',
         body: {
+          companyId,
           credentials: {
             accessToken: creds.accessToken.trim(),
             phoneNumberId: creds.phoneNumberId.trim(),
@@ -122,7 +122,9 @@ export const AttendancePage: React.FC = () => {
     }
   }
 
-  const webhookUrl = companyId ? `${pb.baseUrl}/backend/v1/whatsapp/webhook/${companyId}` : ''
+  const webhookUrl = companyId
+    ? `https://mestre-afiliado-5ff53.shrd01.internal.goskip.dev/backend/v1/whatsapp/webhook/${companyId}`
+    : ''
 
   const copyWebhookUrl = async () => {
     if (!webhookUrl) return
