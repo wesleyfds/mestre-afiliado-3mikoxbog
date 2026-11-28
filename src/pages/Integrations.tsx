@@ -36,7 +36,10 @@ import {
 import { toast } from 'sonner'
 
 export default function Integrations() {
-  const { integrations, activeCompany, updateIntegration } = useApp()
+  const { integrations, companies, currentUser, updateIntegrationCredentials } = useApp()
+
+  const activeCompany =
+    companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
 
   const [searchFilter, setSearchFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
@@ -67,11 +70,10 @@ export default function Integrations() {
   }
 
   const handleDisconnect = (item: IntegrationItem) => {
-    updateIntegration(item.id, {
-      credentialsConfigured: false,
-      status: 'not_configured',
-      credentialsSummary: 'Desconectado pelo administrador',
-    })
+    // Limpa as credenciais do registro e reflete o novo estado no card.
+    updateIntegrationCredentials(item.id, {}).catch(() =>
+      toast.error(`Não foi possível desconectar o canal ${item.name}.`),
+    )
     toast.info(`Canal ${item.name} desconectado.`)
     setIsModalOpen(false)
   }

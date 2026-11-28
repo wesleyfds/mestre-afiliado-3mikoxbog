@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { formatPhoneBR } from '@/lib/formatters'
+import { isSuperadmin } from '@/services/permissions'
 
 export default function UsersAndPermissions() {
   const {
@@ -46,16 +47,18 @@ export default function UsersAndPermissions() {
     departments,
     branches,
     companies,
-    activeCompany,
-    isSuperAdmin,
+    currentUser,
     createUser,
     updateUser,
-    toggleUserStatus,
     createDepartment,
     deleteDepartment,
     createProfile,
     updateProfile,
   } = useApp()
+
+  const activeCompany =
+    companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
+  const isSuperAdmin = isSuperadmin(currentUser)
 
   // Filter users by active company if not platform superadmin
   const visibleUsers = users.filter((u) => {
@@ -369,10 +372,17 @@ export default function UsersAndPermissions() {
                                 size="icon"
                                 className={`h-7 w-7 ${u.active ? 'text-amber-600' : 'text-emerald-600'}`}
                                 onClick={() => {
-                                  toggleUserStatus(u.id)
-                                  toast.success(
-                                    `Usuário ${u.name} ${u.active ? 'desativado' : 'ativado'}`,
-                                  )
+                                  updateUser(u.id, { active: !u.active })
+                                    .then(() =>
+                                      toast.success(
+                                        `Usuário ${u.name} ${u.active ? 'desativado' : 'ativado'}`,
+                                      ),
+                                    )
+                                    .catch(() =>
+                                      toast.error(
+                                        `Não foi possível alterar o status de ${u.name}.`,
+                                      ),
+                                    )
                                 }}
                                 aria-label={u.active ? `Desativar ${u.name}` : `Ativar ${u.name}`}
                               >

@@ -23,19 +23,24 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { formatCurrencyBRL, formatDateBR } from '@/lib/formatters'
+import { isSuperadmin, moduleEnabledForCompany } from '@/services/permissions'
 
 export default function Dashboard() {
-  const {
-    activeCompany,
-    currentUser,
-    isSuperAdmin,
-    companies,
-    users,
-    branches,
-    plans,
-    integrations,
-    getAvailableModulesForCompany,
-  } = useApp()
+  const { currentUser, companies, users, branches, plans, integrations } = useApp()
+
+  const activeCompany =
+    companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
+  const isSuperAdmin = isSuperadmin(currentUser)
+  const getAvailableModulesForCompany = (company: {
+    planId: string
+    customEnabledModules?: string[]
+  }) => {
+    if (!company) return []
+    if (Array.isArray(company.customEnabledModules) && company.customEnabledModules.length > 0) {
+      return company.customEnabledModules
+    }
+    return plans.find((p) => p.id === company.planId)?.enabledModules || []
+  }
 
   const currentPlan = plans.find((p) => p.id === activeCompany?.planId)
   const companyBranches = branches.filter((b) => b.companyId === activeCompany?.id)

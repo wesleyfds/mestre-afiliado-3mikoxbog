@@ -40,7 +40,10 @@ const PRESET_COLORS = [
 ]
 
 export default function Settings() {
-  const { activeCompany, updateCompany } = useApp()
+  const { companies, currentUser, updateCompany } = useApp()
+
+  const activeCompany =
+    companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
 
   // Form states initialized with activeCompany
   const [formData, setFormData] = useState({

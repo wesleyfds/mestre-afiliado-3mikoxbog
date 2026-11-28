@@ -40,18 +40,25 @@ import {
 } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { formatCurrencyBRL } from '@/lib/formatters'
+import { isSuperadmin } from '@/services/permissions'
 
 export default function PlansAndModules() {
-  const {
-    plans,
-    companies,
-    activeCompany,
-    createPlan,
-    updatePlan,
-    toggleCompanyModule,
-    getAvailableModulesForCompany,
-    isSuperAdmin,
-  } = useApp()
+  const { plans, companies, currentUser, createPlan, updatePlan, updateCompany } = useApp()
+
+  const activeCompany =
+    companies.find((c) => c.id === currentUser?.companyId) || companies[0] || null
+  const isSuperAdmin = isSuperadmin(currentUser)
+
+  const getAvailableModulesForCompany = (company: {
+    planId: string
+    customEnabledModules?: string[]
+  }) => {
+    if (!company) return []
+    if (Array.isArray(company.customEnabledModules) && company.customEnabledModules.length > 0) {
+      return company.customEnabledModules
+    }
+    return plans.find((p) => p.id === company.planId)?.enabledModules || []
+  }
 
   // Selected company to configure modules
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
@@ -144,7 +151,14 @@ export default function PlansAndModules() {
 
   const handleToggleModuleForCompany = (moduleKey: ModuleKey, currentlyEnabled: boolean) => {
     if (!targetCompany) return
-    toggleCompanyModule(targetCompany.id, moduleKey, !currentlyEnabled)
+    // Persiste a lista customizada de módulos habilitados da empresa.
+    const current = targetCompany.customEnabledModules ?? []
+    const next = currentlyEnabled
+      ? current.filter((k) => k !== moduleKey)
+      : ([...current, moduleKey] as Company['customEnabledModules'])
+    updateCompany(targetCompany.id, { customEnabledModules: next }).catch(() =>
+      toast.error('Não foi possível atualizar os módulos da empresa.'),
+    )
     toast.success(
       `Módulo "${MODULE_DEFINITIONS.find((m) => m.key === moduleKey)?.name}" ${
         !currentlyEnabled ? 'ativado' : 'desativado'

@@ -39,22 +39,32 @@ import {
 } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { formatCNPJ, formatPhoneBR, formatDateBR } from '@/lib/formatters'
+import { isSuperadmin } from '@/services/permissions'
 
 export default function Companies() {
   const {
+    currentUser,
     companies,
     branches,
     plans,
     createCompany,
     updateCompany,
-    toggleCompanyStatus,
     createBranch,
     updateBranch,
     deleteBranch,
-    switchActiveCompany,
-    activeCompany,
-    isSuperAdmin,
   } = useApp()
+
+  const activeCompany = companies[0] ?? null
+  const isSuperAdmin = isSuperadmin(currentUser)
+  const setCompanyStatus = (companyId: string, status: 'active' | 'inactive' | 'trial') => {
+    updateCompany(companyId, { status }).catch(() =>
+      toast.error('Não foi possível atualizar o status da empresa.'),
+    )
+  }
+  const switchActiveCompany = (_companyId: string) => {
+    // O contexto atual é monocompany: a empresa ativa é a primeira da lista.
+    toast.info('A empresa ativa é definida pelo vínculo do seu usuário.')
+  }
 
   // Company Modal State
   const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false)
@@ -150,7 +160,7 @@ export default function Companies() {
       })
       toast.success(`Empresa ${companyForm.name} atualizada com sucesso!`)
     } else {
-      const created = createCompany({
+      createCompany({
         name: companyForm.name,
         legalName: companyForm.legalName,
         cnpj: companyForm.cnpj,
@@ -167,8 +177,8 @@ export default function Companies() {
         timezone: 'America/Sao_Paulo',
         currency: 'BRL',
         dateFormat: 'DD/MM/YYYY',
-      })
-      toast.success(`Empresa ${created.name} cadastrada com matriz inicial!`)
+      }).catch(() => toast.error('Não foi possível cadastrar a empresa.'))
+      toast.success(`Empresa ${companyForm.name} cadastrada com matriz inicial!`)
     }
 
     setIsCompanyModalOpen(false)
@@ -377,10 +387,11 @@ export default function Companies() {
                           company.status === 'active' ? 'text-amber-600' : 'text-emerald-600'
                         }`}
                         onClick={() => {
-                          toggleCompanyStatus(company.id)
+                          const nextStatus = company.status === 'active' ? 'inactive' : 'active'
+                          setCompanyStatus(company.id, nextStatus)
                           toast.success(
                             `Status de ${company.name} alterado para ${
-                              company.status === 'active' ? 'Inativo' : 'Ativo'
+                              nextStatus === 'active' ? 'Ativo' : 'Inativo'
                             }`,
                           )
                         }}
@@ -402,7 +413,6 @@ export default function Companies() {
                       className="w-full text-xs h-8"
                       onClick={() => {
                         switchActiveCompany(company.id)
-                        toast.success(`Empresa ativa alternada para: ${company.name}`)
                       }}
                     >
                       Visualizar Painel Desta Empresa
