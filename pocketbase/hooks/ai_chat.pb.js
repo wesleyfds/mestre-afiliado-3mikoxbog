@@ -27,6 +27,19 @@ routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
     companyId: '',
     credentials: null,
   })
+  try {
+    console.log(
+      '[test-connection] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+      'companyId=' + String(auth.get('companyId') || ''),
+      'bodyKeys=' + JSON.stringify(Object.keys(body || {})),
+      'rawBody=' + JSON.stringify(e.requestInfo() && e.requestInfo().body).slice(0, 500),
+    )
+  } catch (logErr) {
+    console.warn('[test-connection] log de entrada falhou:', String(logErr))
+  }
   let companyId = String(auth.get('companyId') || '')
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para testar.' })
@@ -133,6 +146,16 @@ routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
 routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/handoff', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
+  try {
+    console.log(
+      '[handoff] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+    )
+  } catch (logErr) {
+    console.warn('[handoff] log de entrada falhou:', String(logErr))
+  }
 
   const role = auth.get('role') || ''
   if (
@@ -175,6 +198,17 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
     message: '',
     companyId: '',
   })
+  try {
+    console.log(
+      '[ai/test-chat] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+      'bodyKeys=' + JSON.stringify(Object.keys(body || {})),
+    )
+  } catch (logErr) {
+    console.warn('[ai/test-chat] log de entrada falhou:', String(logErr))
+  }
   const message = String(body.message || '').trim()
   if (!message) return e.json(400, { error: 'Digite uma mensagem para testar o agente.' })
 
@@ -319,6 +353,16 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
 routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
+  try {
+    console.log(
+      '[ai/agent/persona] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+    )
+  } catch (logErr) {
+    console.warn('[ai/agent/persona] log de entrada falhou:', String(logErr))
+  }
 
   const role = auth.get('role') || ''
   if (role !== 'superadmin' && role !== 'company_admin') {
@@ -393,6 +437,16 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
 routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
+  try {
+    console.log(
+      '[ai/agent/chat] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+    )
+  } catch (logErr) {
+    console.warn('[ai/agent/chat] log de entrada falhou:', String(logErr))
+  }
 
   const body = Object.assign({}, (e.requestInfo() && e.requestInfo().body) || {}, {
     message: '',
@@ -450,6 +504,16 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
 routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/reply', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
+  try {
+    console.log(
+      '[reply] entrada:',
+      e.request.method,
+      e.request.url.path,
+      'auth=' + String(!!e.auth),
+    )
+  } catch (logErr) {
+    console.warn('[reply] log de entrada falhou:', String(logErr))
+  }
 
   const role = auth.get('role') || ''
   if (

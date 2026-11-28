@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Loader2, RefreshCw, Save, Send, Sparkles, User } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
-import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { useApiError } from '@/hooks/useApiError'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -34,6 +34,7 @@ const emptyPersona: AgentPersona = {
 
 export const AIPage: React.FC = () => {
   const { currentUser } = useApp()
+  const toUserMessage = useApiError()
 
   const [persona, setPersona] = useState<AgentPersona | null>(null)
   const [personaLoading, setPersonaLoading] = useState(true)
@@ -56,7 +57,7 @@ export const AIPage: React.FC = () => {
         setPersona({ ...emptyPersona, ...(res || {}) })
       } catch (e) {
         setPersona(emptyPersona)
-        toast.error(getErrorMessage(e))
+        toast.error(toUserMessage(e))
       } finally {
         setPersonaLoading(false)
       }
@@ -78,7 +79,7 @@ export const AIPage: React.FC = () => {
       })
       toast.success('Persona do agente salva.')
     } catch (e) {
-      toast.error(getErrorMessage(e))
+      toast.error(toUserMessage(e))
     } finally {
       setSavingPersona(false)
     }
@@ -100,7 +101,7 @@ export const AIPage: React.FC = () => {
       if (!res.reply) throw new Error('O agente não retornou resposta.')
       setChatHistory((prev) => [...prev, { role: 'assistant', content: res.reply as string }])
     } catch (e) {
-      const msg = getErrorMessage(e)
+      const msg = toUserMessage(e)
       setChatError(msg)
       toast.error(msg)
       // remove a mensagem do usuário que ficou sem resposta? não — mantém honesto

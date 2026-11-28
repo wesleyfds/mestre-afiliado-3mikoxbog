@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { RecordSubscription } from 'pocketbase'
 import { Bot, Loader2, MessageCircle, RefreshCw, Send, UserCheck } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
-import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { useApiError } from '@/hooks/useApiError'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -39,6 +39,7 @@ interface Props {
 
 export default function ConversationsSection({ companyId }: Props) {
   const { currentUser } = useApp()
+  const toUserMessage = useApiError()
 
   const [conversations, setConversations] = useState<WaConversation[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -59,7 +60,7 @@ export default function ConversationsSection({ companyId }: Props) {
       setSelectedConvId((prev) => prev || res.items[0]?.id || null)
     } catch (e) {
       setConversations([])
-      setListError(getErrorMessage(e))
+      setListError(toUserMessage(e))
     }
   }
 
@@ -78,7 +79,7 @@ export default function ConversationsSection({ companyId }: Props) {
       setMessages(res.items)
     } catch (e) {
       setMessages([])
-      setListError(getErrorMessage(e))
+      setListError(toUserMessage(e))
     }
   }
 
@@ -132,7 +133,7 @@ export default function ConversationsSection({ companyId }: Props) {
           : 'Conversa devolvida para a IA.',
       )
     } catch (e) {
-      toast.error(getErrorMessage(e))
+      toast.error(toUserMessage(e))
     } finally {
       setHandoffBusy(null)
     }
@@ -154,7 +155,7 @@ export default function ConversationsSection({ companyId }: Props) {
       await loadConversations()
       toast.success('Mensagem enviada pelo número da empresa.')
     } catch (e) {
-      toast.error(getErrorMessage(e))
+      toast.error(toUserMessage(e))
     } finally {
       setSendingReply(false)
     }

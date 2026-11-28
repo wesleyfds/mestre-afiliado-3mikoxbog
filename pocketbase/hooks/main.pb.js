@@ -138,6 +138,11 @@ routerAdd('POST', '/backend/v1/auth/reset-password', (e) => {
     token: '',
     password: '',
   })
+  try {
+    console.log('[reset-password] entrada:', e.request.method, e.request.url.path)
+  } catch (logErr) {
+    console.warn('[reset-password] log de entrada falhou:', String(logErr))
+  }
   const email = String(body.email || '')
     .trim()
     .toLowerCase()
@@ -369,6 +374,14 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
 
   const companyId = e.request.pathValue('companyId')
   const provider = e.request.pathValue('provider')
+  const _bodyProbe = e.requestInfo() && e.requestInfo().body
+  console.log(
+    '[credentials-upsert] entrada:',
+    e.request.method,
+    e.request.url.path,
+    'auth=' + String(!!e.auth),
+    'body=' + (_bodyProbe ? JSON.stringify(Object.keys(_bodyProbe || {})) : 'AUSENTE'),
+  )
 
   // Isolamento: superadmin escolhe a empresa em exibição; os demais só a própria.
   if (role !== 'superadmin' && String(auth.get('companyId') || '') !== companyId) {
@@ -386,6 +399,11 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
   })
   const creds = body.credentials
   if (!creds || typeof creds !== 'object') {
+    console.error(
+      '[credentials-upsert] corpo sem credentials (400):',
+      'bodyKeys=' + JSON.stringify(Object.keys(body || {})),
+      'rawBody=' + JSON.stringify(_bodyProbe).slice(0, 500),
+    )
     return e.json(400, { error: 'Envie o objeto de credenciais.' })
   }
 

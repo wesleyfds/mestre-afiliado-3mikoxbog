@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useActiveCompany } from '@/hooks/useActiveCompany'
-import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { useApiError } from '@/hooks/useApiError'
 import pb from '@/lib/pocketbase/client'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -51,6 +51,7 @@ const emptyCredentials: WhatsAppCredentials = {
 export const AttendancePage: React.FC = () => {
   const { currentUser } = useApp()
   const { activeCompany } = useActiveCompany()
+  const toUserMessage = useApiError()
 
   // Empresa em exibição (seletor do superadmin) — não a empresa do usuário logado.
   const companyId = activeCompany?.id || ''
@@ -86,7 +87,7 @@ export const AttendancePage: React.FC = () => {
       })
       toast.success('Credenciais salvas e criptografadas no servidor (AES-256).')
     } catch (e) {
-      toast.error(getErrorMessage(e))
+      toast.error(toUserMessage(e))
     } finally {
       setSavingCreds(false)
     }
@@ -114,7 +115,7 @@ export const AttendancePage: React.FC = () => {
         toast.error(res.error || 'A Meta recusou a requisição.')
       }
     } catch (e) {
-      const msg = getErrorMessage(e)
+      const msg = toUserMessage(e)
       setTestResult({ ok: false, error: msg })
       toast.error(msg)
     } finally {
