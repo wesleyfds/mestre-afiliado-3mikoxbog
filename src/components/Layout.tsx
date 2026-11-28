@@ -28,7 +28,9 @@ import {
   ChevronsRight,
 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
+import { useActiveCompany } from '@/hooks/useActiveCompany'
 import { MODULE_DEFINITIONS } from '@/data/initialData'
+import { moduleEnabledForCompany } from '@/services/permissions'
 import { ThemeToggle } from './ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -63,15 +65,10 @@ const ICON_MAP: Record<string, LucideIcon> = {
 }
 
 export default function Layout() {
-  const {
-    currentUser,
-    activeCompany,
-    companies,
-    switchActiveCompany,
-    isSuperAdmin,
-    isModuleEnabledForActiveCompany,
-    logout,
-  } = useApp()
+  const { currentUser, companies, plans, logout } = useApp()
+  const { isSuperAdmin, activeCompany, selectedCompanyId, setSelectedCompanyId } =
+    useActiveCompany()
+  const activePlan = plans.find((p) => p.id === activeCompany?.planId) || null
 
   const location = useLocation()
   const navigate = useNavigate()
@@ -113,17 +110,17 @@ export default function Layout() {
 
   // Filter modules based on company plan and permissions
   const availableCoreModules = MODULE_DEFINITIONS.filter(
-    (m) => m.category === 'core' && isModuleEnabledForActiveCompany(m.key),
+    (m) => m.category === 'core' && moduleEnabledForCompany(m.key, activeCompany, activePlan),
   )
 
   const availableCommercialModules = MODULE_DEFINITIONS.filter(
-    (m) => m.category === 'comercial' && isModuleEnabledForActiveCompany(m.key),
+    (m) => m.category === 'comercial' && moduleEnabledForCompany(m.key, activeCompany, activePlan),
   )
 
   const availableAdminModules = MODULE_DEFINITIONS.filter((m) => {
     if (m.category !== 'admin') return false
     if (['companies', 'plans'].includes(m.key)) return isSuperAdmin
-    return isModuleEnabledForActiveCompany(m.key)
+    return moduleEnabledForCompany(m.key, activeCompany, activePlan)
   })
 
   const primaryCompanyColor = activeCompany?.branding?.primaryColor || '#0284c7'
@@ -237,7 +234,7 @@ export default function Layout() {
                   <DropdownMenuItem
                     key={comp.id}
                     onClick={() => {
-                      switchActiveCompany(comp.id)
+                      setSelectedCompanyId(comp.id)
                       toast.success(`Visualizando: ${comp.name}`)
                     }}
                     className="flex items-center justify-between text-xs cursor-pointer"
