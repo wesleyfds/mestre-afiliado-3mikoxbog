@@ -207,7 +207,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         try {
           const result = $ai.agent('ma-vendedor-hest').chat({
             user_id: 'wa-' + companyId + '-' + conv.id,
-            message: message,
+            message: msgBody,
             history: history,
             system: persona || undefined,
           })
