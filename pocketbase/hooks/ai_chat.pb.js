@@ -195,7 +195,7 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
 
   const body = Object.assign(
-    { message: '', companyId: '' },
+    { message: '', companyId: '', conversationId: '' },
     (e.requestInfo() && e.requestInfo().body) || {},
   )
   try {
@@ -239,14 +239,23 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
     console.error('[ai] falha carregando config do agente:', String(err))
   }
 
+  // Padrão oficial do skip-agents: user_id REAL (o usuário logado) e
+  // conversation_id da conversa nativa (nova quando o frontend não manda um).
   let answer = ''
+  let conversationId = ''
   try {
+    const conv = $ai.agent('ma-vendedor-hest').getOrCreateConversation({
+      user_id: auth.id,
+      id: String(body.conversationId || '') || null,
+    })
     const result = $ai.agent('ma-vendedor-hest').chat({
-      user_id: 'test-' + companyId + '-' + auth.id,
+      user_id: auth.id,
+      conversation_id: conv.id,
       message: message,
       system: persona || undefined,
     })
     answer = String((result && result.content) || '').trim()
+    conversationId = String((result && result.conversation_id) || '') || conv.id
   } catch (err) {
     return e.json(502, { error: 'O agente de IA não respondeu: ' + String(err) })
   }
@@ -254,7 +263,7 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
     return e.json(502, { error: 'O agente de IA retornou uma resposta vazia.' })
   }
 
-  return e.json(200, { reply: answer })
+  return e.json(200, { reply: answer, conversationId: conversationId })
 })
 
 // ------------------------------------------- ler a persona do agente (GET)
@@ -449,7 +458,7 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
   }
 
   const body = Object.assign(
-    { message: '', companyId: '' },
+    { message: '', companyId: '', conversationId: '' },
     (e.requestInfo() && e.requestInfo().body) || {},
   )
   const message = String(body.message || '').trim()
@@ -482,22 +491,37 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
     console.error('[ai] falha carregando config do agente:', String(err))
   }
 
+  // Padrão oficial do skip-agents: user_id REAL (o usuário logado) e
+  // conversation_id da conversa nativa (nova quando o frontend não manda um).
   let answer = ''
+  let conversationId = ''
   try {
+    const conv = $ai.agent('ma-vendedor-hest').getOrCreateConversation({
+      user_id: auth.id,
+      id: String(body.conversationId || '') || null,
+    })
     const result = $ai.agent('ma-vendedor-hest').chat({
-      user_id: 'test-' + companyId + '-' + auth.id,
+      user_id: auth.id,
+      conversation_id: conv.id,
       message: message,
       system: persona || undefined,
     })
     answer = String((result && result.content) || '').trim()
+    conversationId = String((result && result.conversation_id) || '') || conv.id
   } catch (err) {
+    if (
+      err instanceof SkipAiConfigError ||
+      (err instanceof SkipAiError && (err.status || 500) >= 500)
+    ) {
+      return e.json(503, { error: 'IA temporariamente indisponível. Tente novamente.' })
+    }
     return e.json(502, { error: 'O agente de IA não respondeu: ' + String(err) })
   }
   if (!answer) {
     return e.json(502, { error: 'O agente de IA retornou uma resposta vazia.' })
   }
 
-  return e.json(200, { reply: answer })
+  return e.json(200, { reply: answer, conversationId: conversationId })
 })
 
 // -------------------------------- resposta manual do atendente (Graph API real)

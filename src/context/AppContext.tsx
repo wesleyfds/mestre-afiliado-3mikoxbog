@@ -172,6 +172,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Renovação periódica de sessão dentro da validade: a cada 10 minutos chama
+  // authRefresh para o token não morrer no meio do uso. Ao detectar 401/expiração
+  // limpa a sessão e avisa "Sua sessão expirou" (fluxo já existente é preservado).
+  useEffect(() => {
+    if (!currentUser) return
+    let cancelled = false
+    const REFRESH_INTERVAL_MS = 10 * 60 * 1000
+    const timer = setInterval(async () => {
+      try {
+        const { default: pb } = await import('@/lib/pocketbase/client')
+        if (!pb.authStore.isValid) return
+        await pb.collection('users').authRefresh()
+      } catch {
+        if (cancelled) return
+        authService.logout()
+        setCurrentUser(null)
+        setLoadState('anonymous')
+        const { toast } = await import('@/hooks/use-toast')
+        toast({
+          title: 'Sua sessão expirou',
+          description: 'Faça login novamente para continuar usando o sistema.',
+          variant: 'destructive',
+        })
+      }
+    }, REFRESH_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [currentUser])
+
   // Carrega dados quando o usuário loga; limpa quando desloga.
   useEffect(() => {
     if (currentUser) {

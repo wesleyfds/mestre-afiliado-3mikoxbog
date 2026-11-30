@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Loader2, RefreshCw, Save, Send, Sparkles, User } from 'lucide-react'
+import { Bot, Loader2, Plus, Save, Send, Sparkles, User } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useApiError } from '@/hooks/useApiError'
 import pb from '@/lib/pocketbase/client'
@@ -45,7 +45,37 @@ export const AIPage: React.FC = () => {
   const [waitingReply, setWaitingReply] = useState(false)
   const [chatError, setChatError] = useState<string | null>(null)
 
+  // conversationId da conversa NATIVA do agente — persistido para o histórico
+  // sobreviver ao F5 (a memória continua do lado do agente, no servidor).
+  const [conversationId, setConversationId] = useState<string | null>(null)
+
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // Restaura conversa + histórico após F5 (mesma conversa nativa no agente).
+  useEffect(() => {
+    const savedConv = localStorage.getItem('ma-ai-conversation-id')
+    const savedHistory = localStorage.getItem('ma-ai-chat-history')
+    if (savedConv) setConversationId(savedConv)
+    if (savedHistory) {
+      try {
+        const parsed = JSON.parse(savedHistory)
+        if (Array.isArray(parsed)) setChatHistory(parsed.slice(-50))
+      } catch {
+        // ignora histórico corrompido — começa limpo
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (conversationId) localStorage.setItem('ma-ai-conversation-id', conversationId)
+    else localStorage.removeItem('ma-ai-conversation-id')
+  }, [conversationId])
+
+  useEffect(() => {
+    if (chatHistory.length > 0) {
+      localStorage.setItem('ma-ai-chat-history', JSON.stringify(chatHistory.slice(-50)))
+    }
+  }, [chatHistory])
 
   useEffect(() => {
     const load = async () => {
@@ -96,9 +126,10 @@ export const AIPage: React.FC = () => {
     try {
       const res = (await pb.send('/backend/v1/ai/agent/chat', {
         method: 'POST',
-        body: { message: text },
-      })) as { reply?: string }
+        body: { message: text, conversationId: conversationId || '' },
+      })) as { reply?: string; conversationId?: string }
       if (!res.reply) throw new Error('O agente não retornou resposta.')
+      if (res.conversationId) setConversationId(String(res.conversationId))
       setChatHistory((prev) => [...prev, { role: 'assistant', content: res.reply as string }])
     } catch (e) {
       const msg = toUserMessage(e)
@@ -224,14 +255,22 @@ export const AIPage: React.FC = () => {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9"
-                aria-label="Limpar conversa"
+                className="h-9 gap-1.5"
+                aria-label="Nova conversa"
+                title="Nova conversa"
                 onClick={() => {
+                  // Nova conversa NATIVA: descarta o id atual — o próximo envio
+                  // cria uma conversa nova no agente, com memória zerada. Não
+                  // apaga atendimentos reais (só afeta o chat de teste local).
+                  setConversationId(null)
                   setChatHistory([])
                   setChatError(null)
+                  localStorage.removeItem('ma-ai-conversation-id')
+                  localStorage.removeItem('ma-ai-chat-history')
                 }}
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline text-xs">Nova conversa</span>
               </Button>
             </div>
           </CardContent>

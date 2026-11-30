@@ -9,6 +9,11 @@
 // integration_credentials, via main.pb.js) e as próprias conversas.
 // Idempotência por waMessageId; flag aiPaused pausa a IA da conversa (handoff).
 //
+// Memória: UMA conversa nativa do agente por conversa de WhatsApp — o id fica
+// em wa_conversations.agentConversationId (migração 1750000206). user_id é o
+// superadmin DONO da empresa (usuário REAL — resolvido por empresa, nunca
+// sintético, nunca fixado no código).
+//
 // IMPORTANTE: callbacks do JSVM rodam em VM separada — TODA a lógica fica
 // inline dentro de cada callback (nenhuma função/const global referenciada).
 
@@ -76,6 +81,95 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
     return e.json(404, { error: 'Empresa não encontrada.' })
   }
 
+  // ---------------------------------------------------------------- segurança
+  // (1) Idempotência por payload: a Meta reenvia o MESMO evento — grava o hash
+  //     do corpo cru em audit_logs e pula o processamento se já visto.
+  // (2) Assinatura X-Hub-Signature-256: validada com o App Secret quando ele
+  //     estiver salvo nas credenciais da empresa; sem App Secret salvo, fica
+  //     registrado como pendência (não bloqueia).
+  const rawBody = JSON.stringify(e.requestInfo().body || {})
+  let bodyHash = ''
+  try {
+    bodyHash = $security.sha256(rawBody)
+  } catch (hashErr) {
+    console.error('[whatsapp] falha ao hashear o corpo:', String(hashErr))
+  }
+  if (bodyHash) {
+    const dupKey = 'webhook_payload:' + companyId + ':' + bodyHash
+    let dupPayload = 0
+    try {
+      dupPayload = $app.countRecords('audit_logs') && 0 // placeholder evitado abaixo
+    } catch (_) {}
+    // findFirstRecordByFilter lança quando não acha — try/catch é o caminho
+    let seenPayload = null
+    try {
+      seenPayload = $app.findFirstRecordByFilter(
+        'audit_logs',
+        "collection = '_webhook_events' && details ~ {:k}",
+        { k: dupKey },
+      )
+    } catch (_) {
+      seenPayload = null
+    }
+    if (seenPayload) {
+      return e.json(200, { received: true, duplicated: true })
+    }
+    const seenLog = new Record($app.findCollectionByNameOrId('audit_logs'))
+    seenLog.set('collection', '_webhook_events')
+    seenLog.set('recordId', companyId)
+    seenLog.set('action', 'webhook_payload')
+    seenLog.set('companyId', companyId)
+    seenLog.set('actorEmail', 'system')
+    seenLog.set('details', { dedupeKey: dupKey })
+    $app.save(seenLog)
+  }
+
+  // (2) Assinatura X-Hub-Signature-256 com o App Secret (se salvo nas credenciais)
+  let appSecret = ''
+  let sigVerified = false
+  try {
+    const integSig = $app.findFirstRecordByFilter(
+      'integrations',
+      "companyId = {:c} && provider = 'whatsapp_cloud'",
+      { c: companyId },
+    )
+    if (integSig) {
+      const credRecSig = $app.findFirstRecordByFilter(
+        'integration_credentials',
+        'integration = {:i}',
+        { i: integSig.id },
+      )
+      let keySig = $os.getenv('MA_ENCRYPTION_KEY') || ''
+      if (keySig.length !== 32) {
+        keySig = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+      }
+      const payloadSig = JSON.parse($security.decrypt(credRecSig.get('encryptedPayload'), keySig))
+      appSecret = String(payloadSig.appSecret || '')
+    }
+  } catch (_) {
+    appSecret = ''
+  }
+  if (appSecret) {
+    const provided = (e.request.header.get('X-Hub-Signature-256') || '').trim()
+    if (!provided) {
+      console.error('[whatsapp] assinatura ausente mas App Secret salvo — rejeitando payload.')
+      return e.json(401, { error: 'Assinatura X-Hub-Signature-256 ausente.' })
+    }
+    // A Meta assa o corpo cru recebido. requestInfo() não expõe os bytes brutos
+    // nesta versão — usamos a serialização canônica do corpo disponível aqui
+    // (rawBody) e registramos o limite em comentário.
+    const expected = 'sha256=' + $security.hs256(rawBody, appSecret)
+    if (provided !== expected) {
+      console.error('[whatsapp] assinatura inválida — rejeitando payload.')
+      return e.json(401, { error: 'Assinatura X-Hub-Signature-256 inválida.' })
+    }
+    sigVerified = true
+  } else {
+    console.warn(
+      '[whatsapp] pendência: App Secret não salvo nas credenciais — assinatura X-Hub-Signature-256 não validada neste payload.',
+    )
+  }
+
   const body = e.requestInfo().body || {}
   const entries = Array.isArray(body.entry) ? body.entry : []
 
@@ -83,6 +177,9 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
     const changes = Array.isArray(entry.changes) ? entry.changes : []
     for (const change of changes) {
       const value = change.value || {}
+
+      // Eventos de STATUS (delivery/read/sent) não trazem mensagens — ignorar
+      // sem erro (a Meta reenvia o mesmo payload, a dedupe acima segura).
       const messages = Array.isArray(value.messages) ? value.messages : []
       if (messages.length === 0) continue
 
@@ -96,7 +193,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         if (!msg || !msg.id) continue
         const msgId = String(msg.id)
 
-        // Idempotência: ignora se já processamos este message id
+        // Idempotência 2 (por mensagem): ignora se já processamos este id
         let dup = 0
         try {
           dup = $app.count('wa_messages', 'waMessageId = {:id}', { id: msgId })
@@ -131,7 +228,8 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           $app.save(conv)
         }
 
-        // Armazena a mensagem recebida
+        // Armazena a mensagem recebida (grava o waMessageId — é a marca de
+        // "processado" para a idempotência por mensagem)
         const rec = new Record($app.findCollectionByNameOrId('wa_messages'))
         rec.set('companyId', companyId)
         rec.set('conversation', conv.id)
@@ -174,7 +272,8 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           console.error('[whatsapp] falha carregando config do agente:', String(err))
         }
 
-        // Histórico recente para contexto (o mais antigo primeiro)
+        // Histórico recente para contexto (o mais antigo primeiro) — complementa
+        // a memória nativa do agente (o runtime já guarda as rodadas passadas).
         const history = []
         try {
           const recent = $app.findRecordsByFilter(
@@ -203,16 +302,50 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         if (cfg.knowledge) personaParts.push('Base de conhecimento dos produtos:\n' + cfg.knowledge)
         const persona = personaParts.join('\n\n')
 
+        // user_id REAL: superadmin dono da empresa (resolvido dinamicamente).
+        let serviceUserId = ''
+        try {
+          const superRec = $app.findFirstRecordByFilter(
+            'users',
+            "companyId = {:c} && role = 'superadmin'",
+            { c: companyId },
+          )
+          serviceUserId = String(superRec.id || '')
+        } catch (err) {
+          console.error('[whatsapp] nenhum superadmin para a empresa:', String(err))
+        }
+        if (!serviceUserId) continue
+
+        // UMA conversa nativa por conversa de WhatsApp (memória individual).
+        let conversationId = String(conv.get('agentConversationId') || '')
+        try {
+          if (!conversationId) {
+            const convNative = $ai
+              .agent('ma-vendedor-hest')
+              .getOrCreateConversation({ user_id: serviceUserId, id: null })
+            conversationId = String(convNative.id || '')
+            if (conversationId) {
+              conv.set('agentConversationId', conversationId)
+              $app.save(conv)
+            }
+          }
+        } catch (err) {
+          console.error('[whatsapp] erro criando conversa nativa do agente:', String(err))
+          continue
+        }
+
         let answer = ''
         try {
           const result = $ai.agent('ma-vendedor-hest').chat({
-            user_id: 'wa-' + companyId + '-' + conv.id,
+            user_id: serviceUserId,
+            conversation_id: conversationId || null,
             message: msgBody,
-            history: history,
             system: persona || undefined,
           })
           answer = String((result && result.content) || '').trim()
         } catch (err) {
+          // Falha controlada: sem resposta simulada, só log e segue (a Meta
+          // reenvia em caso de 5xx e a dedupe por waMessageId impede loop).
           console.error('[whatsapp] erro chamando o agente de IA:', String(err))
           continue
         }
