@@ -94,9 +94,10 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
     return e.json(403, { error: 'Verificação falhou: verify token inválido.' })
   }
 
-  // A Meta exige o challenge cru, como text/plain.
+  // A Meta exige o challenge cru, como text/plain — e.string() escreve o corpo
+  // exatamente como enviado (e.json() colocaria aspas no challenge).
   e.response.header().set('Content-Type', 'text/plain; charset=utf-8')
-  return e.json(200, challenge)
+  return e.string(200, challenge)
 })
 
 // --------------------------------------------------------------- POST (mensagens)
@@ -115,7 +116,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
   // (2) Assinatura X-Hub-Signature-256: validada com o App Secret quando ele
   //     estiver salvo nas credenciais da empresa; sem App Secret salvo, fica
   //     registrado como pendência (não bloqueia).
-  const rawBody = JSON.stringify(e.requestInfo().body || {})
+  const rawBody = (function () {
+    try {
+      return String(toString(e.request.body) || '')
+    } catch (_) {
+      return String(JSON.stringify(e.requestInfo().body || {}))
+    }
+  })()
   let bodyHash = ''
   try {
     bodyHash = $security.sha256(rawBody)
@@ -208,7 +215,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
     )
   }
 
-  const body = e.requestInfo().body || {}
+  const body = (function () {
+    try {
+      return JSON.parse(rawBody || '{}')
+    } catch (_) {
+      return e.requestInfo().body || {}
+    }
+  })()
   const entries = Array.isArray(body.entry) ? body.entry : []
 
   for (const entry of entries) {
@@ -300,13 +313,36 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           continue
         }
 
-        // Persona da Clara (ai_agent_configs por empresa)
+        // Persona da Clara (ai_agent_configs por empresa). Cada campo no SEU
+        // campo (migração 1750000207) — nada de mesclar handoff em regras de
+        // venda; fallback ao campo legado "rules" só quando salesRules vazio.
         let persona = ''
         try {
           const cfg = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
             c: companyId,
           })
-          persona = String(cfg.get('rules') || '')
+          const parts = []
+          const agentName = cfg.getString('agentName') || ''
+          const tone = cfg.getString('tone') || ''
+          let salesRules = cfg.getString('salesRules') || ''
+          if (!salesRules.trim()) salesRules = cfg.getString('rules') || ''
+          const handoffRules = cfg.getString('handoffRules') || ''
+          const knowledge = cfg.getString('knowledge') || ''
+          if (agentName)
+            parts.push(
+              'Você atende pelo nome ' +
+                agentName +
+                '. Você NÃO deve se apresentar como atendente/vendedora da HEST — a apresentação deve respeitar as instruções desta persona.',
+            )
+          if (tone) parts.push('Estilo de conversa: ' + tone)
+          if (salesRules) parts.push('Regras de venda: ' + salesRules)
+          if (handoffRules)
+            parts.push(
+              'Regras de transferência para atendimento humano (quando aplicar, transfira a conversa para um atendente humano): ' +
+                handoffRules,
+            )
+          if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
+          persona = parts.join('\n\n')
         } catch (_) {
           persona = ''
         }

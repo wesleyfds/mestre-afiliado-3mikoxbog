@@ -12,6 +12,11 @@
 //
 // IMPORTANTE: callbacks do JSVM rodam em VM separada — TODA a lógica fica
 // inline dentro de cada callback (nenhuma função/const global referenciada).
+//
+// PERSONA (migração 1750000207): cada campo mora no SEU campo da coleção
+// (agentName, tone, salesRules, handoffRules, knowledge) — nada é mesclado.
+// O POST devolve a configuração RELIDA DO BANCO para o frontend confirmar o
+// que foi persistido (o 200 sozinho nunca é prova de salvamento).
 
 // ------------------------------------------------------------ testar conexão
 routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
@@ -229,7 +234,8 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para testar o agente.' })
 
-  // Persona salva da empresa (igual à usada pelo webhook).
+  // Persona salva da empresa (igual à usada pelo webhook). Cada campo no SEU
+  // campo (migração 1750000207) — handoff NÃO é mais mesclado em regras de venda.
   let persona = ''
   try {
     const cfgRec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
@@ -239,11 +245,25 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
       const parts = []
       const agentName = cfgRec.getString('agentName') || ''
       const tone = cfgRec.getString('tone') || ''
-      const rules = cfgRec.getString('rules') || ''
+      // Fallback ao campo legado "rules" só quando salesRules está vazio
+      // (registros antigos anteriores à migração).
+      let salesRules = cfgRec.getString('salesRules') || ''
+      if (!salesRules.trim()) salesRules = cfgRec.getString('rules') || ''
+      const handoffRules = cfgRec.getString('handoffRules') || ''
       const knowledge = cfgRec.getString('knowledge') || ''
-      if (agentName) parts.push('Seu nome é ' + agentName + '.')
+      if (agentName)
+        parts.push(
+          'Você atende pelo nome ' +
+            agentName +
+            '. Você NÃO deve se apresentar como atendente/vendedora da HEST — a apresentação deve respeitar as instruções desta persona.',
+        )
       if (tone) parts.push('Estilo de conversa: ' + tone)
-      if (rules) parts.push('Regras de atendimento: ' + rules)
+      if (salesRules) parts.push('Regras de venda: ' + salesRules)
+      if (handoffRules)
+        parts.push(
+          'Regras de transferência para atendimento humano (quando aplicar, transfira a conversa para um atendente humano): ' +
+            handoffRules,
+        )
       if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
       persona = parts.join('\n\n')
     }
@@ -279,6 +299,8 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
 })
 
 // ------------------------------------------- ler a persona do agente (GET)
+// Cada campo volta EXATAMENTE como foi salvo (migração 1750000207): nada de
+// mesclar handoff dentro de salesRules — era a causa da duplicação.
 routerAdd('GET', '/backend/v1/ai/agent/persona', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
@@ -298,18 +320,32 @@ routerAdd('GET', '/backend/v1/ai/agent/persona', (e) => {
   } catch {
     rec = null
   }
-  if (!rec) return e.json(200, { agentName: '', tone: '', salesRules: '', handoffRules: '' })
+  if (!rec) {
+    return e.json(200, {
+      agentName: '',
+      tone: '',
+      salesRules: '',
+      handoffRules: '',
+      knowledge: '',
+    })
+  }
+
+  // Fallback: registros salvos antes da migração 1750000207 têm só "rules".
+  let salesRules = String(rec.getString('salesRules') || '')
+  if (!salesRules.trim()) salesRules = String(rec.getString('rules') || '')
 
   return e.json(200, {
     agentName: rec.getString('agentName') || '',
     tone: rec.getString('tone') || '',
-    // rules é um único campo no banco: mantém compatível com o editor (venda+handoff)
-    salesRules: rec.getString('rules') || '',
-    handoffRules: '',
+    salesRules: salesRules,
+    handoffRules: rec.getString('handoffRules') || '',
+    knowledge: rec.getString('knowledge') || '',
   })
 })
 
 // ------------------------------------------------ salvar a persona do agente
+// (POST /backend/v1/ai/persona é alias legado do POST /ai/agent/persona —
+// mesma lógica, repetida inline: callbacks do JSVM não compartilham funções.)
 routerAdd('POST', '/backend/v1/ai/persona', (e) => {
   const auth = e.auth
   if (!auth) return e.json(401, { error: 'Não autenticado.' })
@@ -319,74 +355,7 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
     return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
   }
 
-  const body = Object.assign(
-    { companyId: '', agentName: '', tone: '', rules: '', knowledge: '' },
-    (e.requestInfo() && e.requestInfo().body) || {},
-  )
-  let companyId = String(auth.get('companyId') || '')
-  if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
-  if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
-
-  let rec
-  try {
-    rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
-  } catch {
-    rec = null
-  }
-  if (!rec) {
-    rec = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
-    rec.set('companyId', companyId)
-  }
-  rec.set('agentName', String(body.agentName || ''))
-  rec.set('tone', String(body.tone || ''))
-  rec.set('rules', String(body.rules || ''))
-  rec.set('knowledge', String(body.knowledge || ''))
-  $app.save(rec)
-
-  const log = new Record($app.findCollectionByNameOrId('audit_logs'))
-  log.set('collection', 'ai_agent_configs')
-  log.set('recordId', rec.id)
-  log.set('action', 'update')
-  log.set('companyId', companyId)
-  log.set('actorId', auth.id)
-  log.set('actorEmail', auth.email())
-  log.set('details', { operation: 'ai_persona_saved' })
-  $app.save(log)
-
-  return e.json(200, {
-    ok: true,
-    config: {
-      id: rec.id,
-      agentName: rec.getString('agentName'),
-      tone: rec.getString('tone'),
-      rules: rec.getString('rules'),
-      knowledge: rec.getString('knowledge'),
-    },
-  })
-})
-
-// Route the editor calls: same logic as /backend/v1/ai/persona, aliased under
-// /ai/agent/persona to keep a single source of truth (the save handler runs
-// inline again — JSVM callbacks cannot share top-level functions).
-routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
-  const auth = e.auth
-  if (!auth) return e.json(401, { error: 'Não autenticado.' })
-  try {
-    console.log(
-      '[ai/agent/persona] entrada:',
-      e.request.method,
-      e.request.url.path,
-      'auth=' + String(!!e.auth),
-    )
-  } catch (logErr) {
-    console.warn('[ai/agent/persona] log de entrada falhou:', String(logErr))
-  }
-
-  const role = auth.get('role') || ''
-  if (role !== 'superadmin' && role !== 'company_admin') {
-    return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
-  }
-
+  // DEFAULTS PRIMEIRO, corpo por último (convenção desta instância).
   const body = Object.assign(
     {
       companyId: '',
@@ -403,17 +372,47 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
 
-  // O editor tem dois blocos (venda e handoff): ambos caem no campo único
-  // "rules" do banco, separados por um título — o webhook manda os dois juntos.
-  let rules = String(body.rules || '')
-  if (String(body.salesRules || '').trim()) {
-    rules = (rules ? rules + '\n' : '') + String(body.salesRules).trim()
+  // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
+  const salesRules = String(body.salesRules || body.rules || '')
+  const handoffRules = String(body.handoffRules || '')
+  const agentName = String(body.agentName || '')
+  const tone = String(body.tone || '')
+  const knowledge = String(body.knowledge || '')
+
+  // Validação de limite ANTES de gravar — 400 claro, sem 200 enganoso.
+  const LIMITS = {
+    agentName: 120,
+    tone: 10000,
+    salesRules: 10000,
+    handoffRules: 10000,
+    knowledge: 10000,
   }
-  if (String(body.handoffRules || '').trim()) {
-    rules =
-      (rules ? rules + '\n' : '') +
-      'Quando escalar para humano: ' +
-      String(body.handoffRules).trim()
+  const labels = {
+    agentName: 'Nome da atendente',
+    tone: 'Tom de voz',
+    salesRules: 'Regras de venda',
+    handoffRules: 'Regras de transferência',
+    knowledge: 'Base de conhecimento',
+  }
+  const values = {
+    agentName: agentName,
+    tone: tone,
+    salesRules: salesRules,
+    handoffRules: handoffRules,
+    knowledge: knowledge,
+  }
+  for (const fieldName of Object.keys(LIMITS)) {
+    if (values[fieldName].length > LIMITS[fieldName]) {
+      return e.json(400, {
+        error:
+          labels[fieldName] +
+          ' excede o limite de ' +
+          LIMITS[fieldName] +
+          ' caracteres (atual: ' +
+          values[fieldName].length +
+          ').',
+      })
+    }
   }
 
   let rec
@@ -426,11 +425,39 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
     rec = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
     rec.set('companyId', companyId)
   }
-  rec.set('agentName', String(body.agentName || ''))
-  rec.set('tone', String(body.tone || ''))
-  rec.set('rules', rules)
-  rec.set('knowledge', String(body.knowledge || ''))
+  rec.set('agentName', agentName)
+  rec.set('tone', tone)
+  rec.set('salesRules', salesRules)
+  rec.set('handoffRules', handoffRules)
+  // Campo legado "rules": mantido igual às regras de venda (sem handoff,
+  // sem mesclagem) para compatibilidade com leituras antigas.
+  rec.set('rules', salesRules)
+  rec.set('knowledge', knowledge)
   $app.save(rec)
+
+  // PROVA REAL de persistência: reler do BANCO (não do objeto em memória) —
+  // o 200 sozinho nunca é aceito como confirmação de salvamento.
+  let persisted = null
+  try {
+    persisted = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
+      c: companyId,
+    })
+  } catch {
+    persisted = null
+  }
+  if (
+    !persisted ||
+    persisted.getString('agentName') !== agentName ||
+    persisted.getString('tone') !== tone ||
+    persisted.getString('salesRules') !== salesRules ||
+    persisted.getString('handoffRules') !== handoffRules ||
+    persisted.getString('knowledge') !== knowledge
+  ) {
+    console.error('[ai/persona] persistência NÃO confirmada — respondendo 500.')
+    return e.json(500, {
+      error: 'A persona não pôde ser confirmada no banco. Verifique e tente salvar novamente.',
+    })
+  }
 
   const log = new Record($app.findCollectionByNameOrId('audit_logs'))
   log.set('collection', 'ai_agent_configs')
@@ -445,11 +472,152 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   return e.json(200, {
     ok: true,
     config: {
-      id: rec.id,
-      agentName: rec.getString('agentName'),
-      tone: rec.getString('tone'),
-      rules: rec.getString('rules'),
-      knowledge: rec.getString('knowledge'),
+      id: persisted.id,
+      agentName: persisted.getString('agentName'),
+      tone: persisted.getString('tone'),
+      salesRules: persisted.getString('salesRules'),
+      handoffRules: persisted.getString('handoffRules'),
+      rules: persisted.getString('rules'),
+      knowledge: persisted.getString('knowledge'),
+    },
+  })
+})
+
+// Rota chamada pelo editor em /ia: MESMA lógica, repetida inline (JSVM não
+// compartilha funções de topo entre callbacks).
+routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (role !== 'superadmin' && role !== 'company_admin') {
+    return e.json(403, { error: 'Apenas administradores podem editar a persona.' })
+  }
+
+  // DEFAULTS PRIMEIRO, corpo por último (convenção desta instância).
+  const body = Object.assign(
+    {
+      companyId: '',
+      agentName: '',
+      tone: '',
+      salesRules: '',
+      handoffRules: '',
+      rules: '',
+      knowledge: '',
+    },
+    (e.requestInfo() && e.requestInfo().body) || {},
+  )
+  let companyId = String(auth.get('companyId') || '')
+  if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
+  if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
+
+  // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
+  const salesRules = String(body.salesRules || body.rules || '')
+  const handoffRules = String(body.handoffRules || '')
+  const agentName = String(body.agentName || '')
+  const tone = String(body.tone || '')
+  const knowledge = String(body.knowledge || '')
+
+  // Validação de limite ANTES de gravar — 400 claro, sem 200 enganoso.
+  const LIMITS = {
+    agentName: 120,
+    tone: 10000,
+    salesRules: 10000,
+    handoffRules: 10000,
+    knowledge: 10000,
+  }
+  const labels = {
+    agentName: 'Nome da atendente',
+    tone: 'Tom de voz',
+    salesRules: 'Regras de venda',
+    handoffRules: 'Regras de transferência',
+    knowledge: 'Base de conhecimento',
+  }
+  const values = {
+    agentName: agentName,
+    tone: tone,
+    salesRules: salesRules,
+    handoffRules: handoffRules,
+    knowledge: knowledge,
+  }
+  for (const fieldName of Object.keys(LIMITS)) {
+    if (values[fieldName].length > LIMITS[fieldName]) {
+      return e.json(400, {
+        error:
+          labels[fieldName] +
+          ' excede o limite de ' +
+          LIMITS[fieldName] +
+          ' caracteres (atual: ' +
+          values[fieldName].length +
+          ').',
+      })
+    }
+  }
+
+  let rec
+  try {
+    rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
+  } catch {
+    rec = null
+  }
+  if (!rec) {
+    rec = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
+    rec.set('companyId', companyId)
+  }
+  rec.set('agentName', agentName)
+  rec.set('tone', tone)
+  rec.set('salesRules', salesRules)
+  rec.set('handoffRules', handoffRules)
+  // Campo legado "rules": mantido igual às regras de venda (sem handoff,
+  // sem mesclagem) para compatibilidade com leituras antigas.
+  rec.set('rules', salesRules)
+  rec.set('knowledge', knowledge)
+  $app.save(rec)
+
+  // PROVA REAL de persistência: reler do BANCO (não do objeto em memória) —
+  // o 200 sozinho nunca é aceito como confirmação de salvamento.
+  let persisted = null
+  try {
+    persisted = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
+      c: companyId,
+    })
+  } catch {
+    persisted = null
+  }
+  if (
+    !persisted ||
+    persisted.getString('agentName') !== agentName ||
+    persisted.getString('tone') !== tone ||
+    persisted.getString('salesRules') !== salesRules ||
+    persisted.getString('handoffRules') !== handoffRules ||
+    persisted.getString('knowledge') !== knowledge
+  ) {
+    console.error('[ai/agent/persona] persistência NÃO confirmada — respondendo 500.')
+    return e.json(500, {
+      error: 'A persona não pôde ser confirmada no banco. Verifique e tente salvar novamente.',
+    })
+  }
+
+  const log = new Record($app.findCollectionByNameOrId('audit_logs'))
+  log.set('collection', 'ai_agent_configs')
+  log.set('recordId', rec.id)
+  log.set('action', 'update')
+  log.set('companyId', companyId)
+  log.set('actorId', auth.id)
+  log.set('actorEmail', auth.email())
+  log.set('details', { operation: 'ai_persona_saved' })
+  $app.save(log)
+
+  return e.json(200, {
+    ok: true,
+    config: {
+      id: persisted.id,
+      agentName: persisted.getString('agentName'),
+      tone: persisted.getString('tone'),
+      salesRules: persisted.getString('salesRules'),
+      handoffRules: persisted.getString('handoffRules'),
+      rules: persisted.getString('rules'),
+      knowledge: persisted.getString('knowledge'),
     },
   })
 })

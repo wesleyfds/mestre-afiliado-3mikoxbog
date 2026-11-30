@@ -18,6 +18,16 @@ interface AgentPersona {
   tone: string
   salesRules: string
   handoffRules: string
+  knowledge: string
+}
+
+// Limites por campo — validados no backend E refletidos aqui com mensagem clara.
+export const PERSONA_FIELD_LIMITS: Record<keyof Omit<AgentPersona, never>, number> = {
+  agentName: 200,
+  tone: 2000,
+  salesRules: 10000,
+  handoffRules: 10000,
+  knowledge: 10000,
 }
 
 interface ChatMsg {
@@ -30,6 +40,7 @@ const emptyPersona: AgentPersona = {
   tone: '',
   salesRules: '',
   handoffRules: '',
+  knowledge: '',
 }
 
 export const AIPage: React.FC = () => {
@@ -101,13 +112,41 @@ export const AIPage: React.FC = () => {
 
   const handleSavePersona = async () => {
     if (!persona) return
+    // Validação ANTES de enviar — cada campo tem limite próprio, com mensagem
+    // clara (o backend valida de novo e responde 400 por campo).
+    for (const [field, limit] of Object.entries(PERSONA_FIELD_LIMITS)) {
+      if ((persona[field as keyof AgentPersona] || '').length > limit) {
+        toast.error(
+          `O campo "${field}" passou do limite de ${limit} caracteres (tem ${(persona[field as keyof AgentPersona] || '').length}). Reduza o texto e salve novamente.`,
+        )
+        return
+      }
+    }
     setSavingPersona(true)
     try {
       await pb.send('/backend/v1/ai/agent/persona', {
         method: 'POST',
         body: persona,
       })
-      toast.success('Persona do agente salva.')
+      // Não confiar no 200: consultar o banco de novo e comparar o que voltou
+      // com o que foi enviado (o GET lê direto da coleção).
+      const reloaded = (await pb.send('/backend/v1/ai/agent/persona', {
+        method: 'GET',
+      })) as AgentPersona
+      const mismatches = (Object.keys(PERSONA_FIELD_LIMITS) as Array<keyof AgentPersona>).filter(
+        (k) => (reloaded[k] || '') !== (persona[k] || ''),
+      )
+      if (mismatches.length > 0) {
+        toast.error(
+          'O servidor salvou, mas o conteúdo relido não confere nos campos: ' +
+            mismatches.join(', ') +
+            '. Tente salvar novamente.',
+        )
+        setPersona({ ...emptyPersona, ...(reloaded || {}) })
+        return
+      }
+      setPersona({ ...emptyPersona, ...(reloaded || {}) })
+      toast.success('Persona salva e confirmada no banco (releitura conferida).')
     } catch (e) {
       toast.error(toUserMessage(e))
     } finally {
@@ -336,6 +375,24 @@ export const AIPage: React.FC = () => {
                       setPersona((p) => (p ? { ...p, handoffRules: e.target.value } : p))
                     }
                   />
+                  <p className="text-[11px] text-muted-foreground">
+                    {persona.handoffRules.length}/{PERSONA_FIELD_LIMITS.handoffRules} caracteres
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ai-agent-knowledge">Base de conhecimento</Label>
+                  <Textarea
+                    id="ai-agent-knowledge"
+                    rows={6}
+                    placeholder="Ex.: produtos, preços, prazos de entrega, políticas da loja…"
+                    value={persona.knowledge}
+                    onChange={(e) =>
+                      setPersona((p) => (p ? { ...p, knowledge: e.target.value } : p))
+                    }
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {persona.knowledge.length}/{PERSONA_FIELD_LIMITS.knowledge} caracteres
+                  </p>
                 </div>
                 <Button
                   onClick={handleSavePersona}

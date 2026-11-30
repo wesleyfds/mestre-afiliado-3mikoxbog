@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T16:39:34.586Z",
+  "generatedAt": "2026-11-30T20:43:03.081Z",
   "collections": [
     {
       "name": "users",
@@ -938,6 +938,18 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onUpdate"]
+        },
+        {
+          "name": "salesRules",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "handoffRules",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE UNIQUE INDEX idx_ai_cfg_company ON ai_agent_configs (companyId)"]
