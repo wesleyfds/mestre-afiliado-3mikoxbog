@@ -649,7 +649,9 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para testar o agente.' })
 
-  // Persona salva da empresa (igual à usada pelo webhook).
+  // Persona salva da empresa (igual à usada pelo webhook). Cada campo no SEU
+  // campo (migração 1750000207) — fallback ao legado "rules" só quando
+  // salesRules vazio; handoff vai no bloco próprio, nunca mesclado.
   let persona = ''
   try {
     const cfgRec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
@@ -659,11 +661,23 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
       const parts = []
       const agentName = cfgRec.getString('agentName') || ''
       const tone = cfgRec.getString('tone') || ''
-      const rules = cfgRec.getString('rules') || ''
+      let salesRules = cfgRec.getString('salesRules') || ''
+      if (!salesRules.trim()) salesRules = cfgRec.getString('rules') || ''
+      const handoffRules = cfgRec.getString('handoffRules') || ''
       const knowledge = cfgRec.getString('knowledge') || ''
-      if (agentName) parts.push('Seu nome é ' + agentName + '.')
+      if (agentName)
+        parts.push(
+          'Você atende pelo nome ' +
+            agentName +
+            '. Você NÃO deve se apresentar como atendente/vendedora da HEST — a apresentação deve respeitar as instruções desta persona.',
+        )
       if (tone) parts.push('Estilo de conversa: ' + tone)
-      if (rules) parts.push('Regras de atendimento: ' + rules)
+      if (salesRules) parts.push('Regras de venda: ' + salesRules)
+      if (handoffRules)
+        parts.push(
+          'Regras de transferência para atendimento humano (quando aplicar, transfira a conversa para um atendente humano): ' +
+            handoffRules,
+        )
       if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
       persona = parts.join('\n\n')
     }

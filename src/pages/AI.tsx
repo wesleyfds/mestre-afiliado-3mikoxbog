@@ -21,10 +21,11 @@ interface AgentPersona {
   knowledge: string
 }
 
-// Limites por campo — validados no backend E refletidos aqui com mensagem clara.
+// Limites por campo — IGUAIS aos do backend (10.000 nos campos de texto da
+// persona, validados lá também) e refletidos aqui com mensagem clara.
 export const PERSONA_FIELD_LIMITS: Record<keyof Omit<AgentPersona, never>, number> = {
-  agentName: 200,
-  tone: 2000,
+  agentName: 120,
+  tone: 10000,
   salesRules: 10000,
   handoffRules: 10000,
   knowledge: 10000,
@@ -36,12 +37,45 @@ interface ChatMsg {
 }
 
 const emptyPersona: AgentPersona = {
-  agentName: 'Vendedor HEST',
+  agentName: '',
   tone: '',
   salesRules: '',
   handoffRules: '',
   knowledge: '',
 }
+
+// Rascunho NÃO salvo: sobrevive a F5 e a um logout inesperado (expiração de
+// sessão) — sobe de volta no editor quando o usuário relogar. Só texto da
+// persona (nada de credencial/token), apagado quando salvado com sucesso.
+const DRAFT_KEY = 'ma-ai-persona-draft'
+const loadDraft = (): AgentPersona | null => {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      agentName: String(parsed.agentName || ''),
+      tone: String(parsed.tone || ''),
+      salesRules: String(parsed.salesRules || ''),
+      handoffRules: String(parsed.handoffRules || ''),
+      knowledge: String(parsed.knowledge || ''),
+    }
+  } catch {
+    return null
+  }
+}
+const saveDraft = (p: AgentPersona | null) => {
+  try {
+    if (p) localStorage.setItem(DRAFT_KEY, JSON.stringify(p))
+    else localStorage.removeItem(DRAFT_KEY)
+  } catch {
+    /* storage indisponível — segue sem rascunho */
+  }
+}
+const personaEquals = (a: AgentPersona | null, b: AgentPersona | null): boolean =>
+  !!a && !!b && PERSONA_FIELD_LIMITS_KEYS.every((k) => (a[k] || '') === (b[k] || ''))
+const PERSONA_FIELD_LIMITS_KEYS = Object.keys(PERSONA_FIELD_LIMITS) as Array<keyof AgentPersona>
 
 export const AIPage: React.FC = () => {
   const { currentUser } = useApp()
@@ -95,7 +129,17 @@ export const AIPage: React.FC = () => {
         const res = (await pb.send('/backend/v1/ai/agent/persona', {
           method: 'GET',
         })) as AgentPersona
-        setPersona({ ...emptyPersona, ...(res || {}) })
+        const fromServer = { ...emptyPersona, ...(res || {}) }
+        // Rascunho não salvo (F5/logout) sobe por cima do que veio do servidor,
+        // mas só quando difere do que o servidor tem — nada é sobrescrito à toa.
+        const draft = loadDraft()
+        if (draft && !personaEquals(draft, fromServer)) {
+          setPersona({ ...fromServer, ...draft })
+          toast.info('Rascunho não salvo restaurado (editado antes de sair da sessão).')
+        } else {
+          setPersona(fromServer)
+          saveDraft(null)
+        }
       } catch (e) {
         setPersona(emptyPersona)
         toast.error(toUserMessage(e))
@@ -110,14 +154,31 @@ export const AIPage: React.FC = () => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [chatHistory, waitingReply])
 
+  const FIELD_LABELS: Record<keyof AgentPersona, string> = {
+    agentName: 'Nome da atendente',
+    tone: 'Tom de voz',
+    salesRules: 'Regras de venda',
+    handoffRules: 'Regras de transferência',
+    knowledge: 'Base de conhecimento',
+  }
+
+  const handlePersonaChange = (field: keyof AgentPersona, value: string) => {
+    setPersona((p) => {
+      const next = p ? { ...p, [field]: value } : p
+      if (next) saveDraft(next)
+      return next
+    })
+  }
+
   const handleSavePersona = async () => {
     if (!persona) return
     // Validação ANTES de enviar — cada campo tem limite próprio, com mensagem
     // clara (o backend valida de novo e responde 400 por campo).
-    for (const [field, limit] of Object.entries(PERSONA_FIELD_LIMITS)) {
-      if ((persona[field as keyof AgentPersona] || '').length > limit) {
+    for (const key of PERSONA_FIELD_LIMITS_KEYS) {
+      const value = persona[key] || ''
+      if (value.length > PERSONA_FIELD_LIMITS[key]) {
         toast.error(
-          `O campo "${field}" passou do limite de ${limit} caracteres (tem ${(persona[field as keyof AgentPersona] || '').length}). Reduza o texto e salve novamente.`,
+          `${FIELD_LABELS[key]} excede o limite de ${PERSONA_FIELD_LIMITS[key]} caracteres (atual: ${value.length}). Reduza o texto e salve novamente.`,
         )
         return
       }
@@ -133,19 +194,20 @@ export const AIPage: React.FC = () => {
       const reloaded = (await pb.send('/backend/v1/ai/agent/persona', {
         method: 'GET',
       })) as AgentPersona
-      const mismatches = (Object.keys(PERSONA_FIELD_LIMITS) as Array<keyof AgentPersona>).filter(
+      const mismatches = PERSONA_FIELD_LIMITS_KEYS.filter(
         (k) => (reloaded[k] || '') !== (persona[k] || ''),
       )
       if (mismatches.length > 0) {
         toast.error(
           'O servidor salvou, mas o conteúdo relido não confere nos campos: ' +
-            mismatches.join(', ') +
+            mismatches.map((k) => FIELD_LABELS[k]).join(', ') +
             '. Tente salvar novamente.',
         )
         setPersona({ ...emptyPersona, ...(reloaded || {}) })
         return
       }
       setPersona({ ...emptyPersona, ...(reloaded || {}) })
+      saveDraft(null) // salvado de verdade — rascunho não é mais necessário
       toast.success('Persona salva e confirmada no banco (releitura conferida).')
     } catch (e) {
       toast.error(toUserMessage(e))
@@ -333,13 +395,12 @@ export const AIPage: React.FC = () => {
             ) : (
               <>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ai-agent-name">Nome do vendedor</Label>
+                  <Label htmlFor="ai-agent-name">Nome da atendente</Label>
                   <Input
                     id="ai-agent-name"
                     value={persona.agentName}
-                    onChange={(e) =>
-                      setPersona((p) => (p ? { ...p, agentName: e.target.value } : p))
-                    }
+                    maxLength={PERSONA_FIELD_LIMITS.agentName}
+                    onChange={(e) => handlePersonaChange('agentName', e.target.value)}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -349,20 +410,24 @@ export const AIPage: React.FC = () => {
                     rows={2}
                     placeholder="Ex.: informal, simpático, fala como gente, usa o nome do cliente…"
                     value={persona.tone}
-                    onChange={(e) => setPersona((p) => (p ? { ...p, tone: e.target.value } : p))}
+                    onChange={(e) => handlePersonaChange('tone', e.target.value)}
                   />
+                  <p className="text-[11px] text-muted-foreground">
+                    {persona.tone.length}/{PERSONA_FIELD_LIMITS.tone} caracteres
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-agent-rules">Regras de venda</Label>
                   <Textarea
                     id="ai-agent-rules"
                     rows={4}
-                    placeholder="Ex.: nunca inventar preço; oferecer o catálogo da HEST; sempre tentar fechar pelo WhatsApp…"
+                    placeholder="Ex.: nunca inventar preço; oferecer o catálogo; sempre tentar fechar pelo WhatsApp…"
                     value={persona.salesRules}
-                    onChange={(e) =>
-                      setPersona((p) => (p ? { ...p, salesRules: e.target.value } : p))
-                    }
+                    onChange={(e) => handlePersonaChange('salesRules', e.target.value)}
                   />
+                  <p className="text-[11px] text-muted-foreground">
+                    {persona.salesRules.length}/{PERSONA_FIELD_LIMITS.salesRules} caracteres
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-agent-handoff">Quando escalar para humano</Label>
@@ -371,9 +436,7 @@ export const AIPage: React.FC = () => {
                     rows={3}
                     placeholder="Ex.: reclamação, negociação de desconto, cliente pede atendente…"
                     value={persona.handoffRules}
-                    onChange={(e) =>
-                      setPersona((p) => (p ? { ...p, handoffRules: e.target.value } : p))
-                    }
+                    onChange={(e) => handlePersonaChange('handoffRules', e.target.value)}
                   />
                   <p className="text-[11px] text-muted-foreground">
                     {persona.handoffRules.length}/{PERSONA_FIELD_LIMITS.handoffRules} caracteres
@@ -386,9 +449,7 @@ export const AIPage: React.FC = () => {
                     rows={6}
                     placeholder="Ex.: produtos, preços, prazos de entrega, políticas da loja…"
                     value={persona.knowledge}
-                    onChange={(e) =>
-                      setPersona((p) => (p ? { ...p, knowledge: e.target.value } : p))
-                    }
+                    onChange={(e) => handlePersonaChange('knowledge', e.target.value)}
                   />
                   <p className="text-[11px] text-muted-foreground">
                     {persona.knowledge.length}/{PERSONA_FIELD_LIMITS.knowledge} caracteres

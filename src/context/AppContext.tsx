@@ -172,34 +172,60 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  // Renovação periódica de sessão dentro da validade: a cada 10 minutos chama
-  // authRefresh para o token não morrer no meio do uso. Ao detectar 401/expiração
-  // limpa a sessão e avisa "Sua sessão expirou" (fluxo já existente é preservado).
+  // Renovação de sessão dentro da validade: a cada 10 minutos E sempre que o
+  // usuário volta à aba (visibilitychange/focus) chama authRefresh (mecanismo
+  // oficial do PocketBase; token curto renovado, nada de token permanente).
+  // Single-flight: chamadas simultâneas compartilham a mesma promessa —
+  // requisições paralelas não disparam N refreshes nem 401 cruzados.
   useEffect(() => {
     if (!currentUser) return
     let cancelled = false
+    let inFlight: Promise<void> | null = null
+
+    const refresh = async () => {
+      if (inFlight) return inFlight
+      inFlight = (async () => {
+        try {
+          const { default: pb } = await import('@/lib/pocketbase/client')
+          if (!pb.authStore.isValid || cancelled) return
+          await pb.collection('users').authRefresh()
+        } catch (e: unknown) {
+          if (cancelled) return
+          // Só desloga em 401/403 (token revogado/expirado). Falha de rede
+          // (offline, 5xx) NÃO derruba a sessão — o usuário não perde o que
+          // estava digitando por instabilidade momentânea.
+          const status = (e as { status?: number })?.status
+          if (status === 401 || status === 403) {
+            authService.logout()
+            setCurrentUser(null)
+            setLoadState('anonymous')
+            const { toast } = await import('@/hooks/use-toast')
+            toast({
+              title: 'Sua sessão expirou',
+              description: 'Faça login novamente para continuar usando o sistema.',
+              variant: 'destructive',
+            })
+          }
+        } finally {
+          inFlight = null
+        }
+      })()
+      return inFlight
+    }
+
     const REFRESH_INTERVAL_MS = 10 * 60 * 1000
-    const timer = setInterval(async () => {
-      try {
-        const { default: pb } = await import('@/lib/pocketbase/client')
-        if (!pb.authStore.isValid) return
-        await pb.collection('users').authRefresh()
-      } catch {
-        if (cancelled) return
-        authService.logout()
-        setCurrentUser(null)
-        setLoadState('anonymous')
-        const { toast } = await import('@/hooks/use-toast')
-        toast({
-          title: 'Sua sessão expirou',
-          description: 'Faça login novamente para continuar usando o sistema.',
-          variant: 'destructive',
-        })
-      }
-    }, REFRESH_INTERVAL_MS)
+    const timer = setInterval(refresh, REFRESH_INTERVAL_MS)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+
     return () => {
       cancelled = true
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
     }
   }, [currentUser])
 
