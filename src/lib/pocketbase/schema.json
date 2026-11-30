@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T22:24:32.513Z",
+  "generatedAt": "2026-11-30T22:55:41.541Z",
   "collections": [
     {
       "name": "users",
@@ -953,6 +953,182 @@
         }
       ],
       "indexes": ["CREATE UNIQUE INDEX idx_ai_cfg_company ON ai_agent_configs (companyId)"]
+    },
+    {
+      "name": "products",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || company = @request.auth.companyId)",
+        "view": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || company = @request.auth.companyId)",
+        "create": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || @request.body.company = @request.auth.companyId)",
+        "update": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || company = @request.auth.companyId)",
+        "delete": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || company = @request.auth.companyId)"
+      },
+      "fields": [
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "presentation",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "composition",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "warranty",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["active", "inactive"]
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "knowledge",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_products_company ON products (company)",
+        "CREATE INDEX idx_products_company_name ON products (company, name)"
+      ]
+    },
+    {
+      "name": "product_offers",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || product.company = @request.auth.companyId)",
+        "view": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || product.company = @request.auth.companyId)",
+        "create": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || @request.body.product.company = @request.auth.companyId)",
+        "update": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || product.company = @request.auth.companyId)",
+        "delete": "@request.auth.id != \"\" && (@request.auth.role = \"superadmin\" || product.company = @request.auth.companyId)"
+      },
+      "fields": [
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "product",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "products"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "type",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["regular", "combo", "discount", "main"]
+        },
+        {
+          "name": "checkoutUrl",
+          "type": "url",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "installments",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["active", "inactive"]
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_offers_product ON product_offers (product)",
+        "CREATE INDEX idx_offers_company ON product_offers (company)"
+      ]
     }
   ]
 }
