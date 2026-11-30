@@ -80,7 +80,13 @@ routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
       if (key.length !== 32) {
         key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
       }
-      payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key))
+      // encryptedPayload é campo json: ler com getString + JSON.parse.
+      let cipherTxt = String(credRec.getString('encryptedPayload') || '')
+      try {
+        const parsedCipher = JSON.parse(cipherTxt)
+        if (typeof parsedCipher === 'string' && parsedCipher) cipherTxt = parsedCipher
+      } catch (_) {}
+      payload = JSON.parse($security.decrypt(cipherTxt, key))
     } catch (err) {
       return e.json(400, {
         error:
@@ -586,7 +592,13 @@ routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/reply', (e) => {
     if (key.length !== 32) {
       key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
     }
-    const payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key))
+    // encryptedPayload é campo json: ler com getString + JSON.parse.
+    let cipherReply = String(credRec.getString('encryptedPayload') || '')
+    try {
+      const parsedReply = JSON.parse(cipherReply)
+      if (typeof parsedReply === 'string' && parsedReply) cipherReply = parsedReply
+    } catch (_) {}
+    const payload = JSON.parse($security.decrypt(cipherReply, key))
     accessToken = String(payload.accessToken || '')
     phoneNumberId = String(payload.phoneNumberId || '')
   } catch (err) {

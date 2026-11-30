@@ -558,7 +558,14 @@ routerAdd('GET', '/backend/v1/companies/{companyId}/integrations/{provider}/cred
     if (key.length !== 32) {
       key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
     }
-    const payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key)) || {}
+    // encryptedPayload é campo json: .get() devolve os bytes crus — ler com
+    // getString + JSON.parse, senão o decrypt recebe lixo ("illegal base64 data").
+    let cipherTxt = String(credRec.getString('encryptedPayload') || '')
+    try {
+      const parsedCipher = JSON.parse(cipherTxt)
+      if (typeof parsedCipher === 'string' && parsedCipher) cipherTxt = parsedCipher
+    } catch (_) {}
+    const payload = JSON.parse($security.decrypt(cipherTxt, key)) || {}
 
     const mask = (v) => {
       const s = String(v || '')

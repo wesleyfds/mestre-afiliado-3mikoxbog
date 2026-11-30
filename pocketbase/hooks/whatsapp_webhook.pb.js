@@ -50,7 +50,21 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
       if (key.length !== 32) {
         key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
       }
-      const plain = $security.decrypt(credRec.get('encryptedPayload'), key)
+      // encryptedPayload é campo json: .get() devolve os bytes crus — ler com
+      // getString + JSON.parse, senão o decrypt recebe lixo ("illegal base64 data").
+      let cipherTxt = String(credRec.getString('encryptedPayload') || '')
+      let cipherParsed = false
+      try {
+        const parsedCipher = JSON.parse(cipherTxt)
+        if (typeof parsedCipher === 'string' && parsedCipher) {
+          cipherTxt = parsedCipher
+          cipherParsed = true
+        }
+      } catch (_) {}
+      console.log(
+        '[whatsapp] verify-token: decrypt len=' + cipherTxt.length + ' parsed=' + cipherParsed,
+      )
+      const plain = $security.decrypt(cipherTxt, key)
       const payload = JSON.parse(plain)
       verifyToken = String(payload.verifyToken || '')
     }
@@ -143,7 +157,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
       if (keySig.length !== 32) {
         keySig = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
       }
-      const payloadSig = JSON.parse($security.decrypt(credRecSig.get('encryptedPayload'), keySig))
+      // encryptedPayload é campo json: ler com getString + JSON.parse.
+      let cipherSig = String(credRecSig.getString('encryptedPayload') || '')
+      try {
+        const parsedSig = JSON.parse(cipherSig)
+        if (typeof parsedSig === 'string' && parsedSig) cipherSig = parsedSig
+      } catch (_) {}
+      const payloadSig = JSON.parse($security.decrypt(cipherSig, keySig))
       appSecret = String(payloadSig.appSecret || '')
     }
   } catch (_) {
@@ -370,7 +390,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           if (key.length !== 32) {
             key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
           }
-          const payload = JSON.parse($security.decrypt(credRec.get('encryptedPayload'), key))
+          // encryptedPayload é campo json: ler com getString + JSON.parse.
+          let cipherSend = String(credRec.getString('encryptedPayload') || '')
+          try {
+            const parsedSend = JSON.parse(cipherSend)
+            if (typeof parsedSend === 'string' && parsedSend) cipherSend = parsedSend
+          } catch (_) {}
+          const payload = JSON.parse($security.decrypt(cipherSend, key))
           if (!payload.accessToken || !phoneNumberId) continue
 
           const res = $http.send({
