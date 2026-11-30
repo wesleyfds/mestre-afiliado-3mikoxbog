@@ -347,60 +347,88 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           persona = ''
         }
 
-        // Persona longa (>5000): knowledge vira MEMÓRIA RAG do agente e o
-        // system leva o resto (nome/tom/regras/handoff), truncado a 5000 só
-        // se ainda exceder — nunca corta o que está salvo no banco.
+        // Persona longa: o probe mediu que o parâmetro 'system' da chamada
+        // $ai.agent().chat() aceita 12.000+ caracteres nesta instância — a
+        // persona vai COMPLETA no system. O corte a 5000 existe só como
+        // FALLBACK (recusa por limite de caracteres): o banco nunca é cortado.
         let sentSystem = persona
-        if (persona.length > 5000) {
-          try {
-            $ai
-              .agent('ma-vendedor-hest')
-              .putMemories([{ type: 'text', payload: { text: persona } }])
-          } catch (memErr) {
-            console.error(
-              '[whatsapp] falha ao salvar persona na memória do agente:',
-              String(memErr),
-            )
-          }
-          const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
-          sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
-          if (sentSystem.length > 5000) sentSystem = sentSystem.slice(0, 5000)
-          console.log(
-            '[whatsapp] persona longa: total=' + persona.length + ' systemEnv=' + sentSystem.length,
-          )
-        }
+        let systemTruncated = false
 
-        // Memória nativa: UMA conversa do agente por conversa de WhatsApp
-        let conversationId = String(conv.get('agentConversationId') || '')
-        try {
-          if (!conversationId) {
-            const created = $ai.agent('ma-vendedor-hest').createConversation({
-              user_id: serviceUserId,
-              id: 'wa_' + conv.id,
-            })
-            conversationId = String((created && created.id) || '')
-            conv.set('agentConversationId', conversationId)
-            $app.save(conv)
-          }
-        } catch (convErr) {
-          console.error('[whatsapp] erro criando conversa do agente:', String(convErr))
-          conversationId = ''
-        }
-
+        // Memória nativa: UMA conversa do agente por conversa de WhatsApp.
+        // Um id vencido em agentConversationId ("conversation not found" — a
+        // publicação recria as conversas do agente) NUNCA derruba o
+        // atendimento: repetimos SEM id para criar conversa nova e persistimos
+        // o id novo na conversa do WhatsApp.
+        const storedConvId = String(conv.get('agentConversationId') || '').trim()
+        const tryIds = storedConvId ? [storedConvId, ''] : ['']
         let answer = ''
-        try {
-          const result = $ai.agent('ma-vendedor-hest').chat({
-            user_id: serviceUserId,
-            conversation_id: conversationId || null,
-            message: msgBody,
-            system: sentSystem || undefined,
-          })
-          answer = String((result && result.content) || '').trim()
-        } catch (err) {
-          // Falha controlada: sem resposta simulada, só log e segue (a Meta
-          // reenvia em caso de 5xx e a dedupe por waMessageId impede loop).
-          console.error('[whatsapp] erro chamando o agente de IA:', String(err))
-          continue
+        let conversationId = ''
+        for (let t = 0; t < tryIds.length && !answer; t++) {
+          let convId = ''
+          let result = null
+          try {
+            if (tryIds[t]) {
+              convId = tryIds[t]
+            } else {
+              const created = $ai.agent('ma-vendedor-hest').createConversation({
+                user_id: serviceUserId,
+                id: 'wa_' + conv.id,
+              })
+              convId = String((created && created.id) || '')
+              conv.set('agentConversationId', convId)
+              $app.save(conv)
+            }
+            try {
+              result = $ai.agent('ma-vendedor-hest').chat({
+                user_id: serviceUserId,
+                conversation_id: convId,
+                message: msgBody,
+                system: sentSystem || undefined,
+              })
+            } catch (chatErr) {
+              const chatErrStr = String(chatErr)
+              if (
+                !systemTruncated &&
+                persona.length > 5000 &&
+                (chatErrStr.indexOf('character') !== -1 || chatErrStr.indexOf('5000') !== -1)
+              ) {
+                // FALLBACK de truncamento: persona sem a base de conhecimento,
+                // cortada a 5000 (o banco fica íntegro).
+                const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
+                sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
+                if (sentSystem.length > 5000) sentSystem = sentSystem.slice(0, 5000)
+                systemTruncated = true
+                console.warn(
+                  '[whatsapp] system completo recusado por limite — repetindo truncado (' +
+                    sentSystem.length +
+                    ' chars)',
+                )
+                result = $ai.agent('ma-vendedor-hest').chat({
+                  user_id: serviceUserId,
+                  conversation_id: convId,
+                  message: msgBody,
+                  system: sentSystem || undefined,
+                })
+              } else {
+                throw chatErr
+              }
+            }
+            answer = String((result && result.content) || '').trim()
+            conversationId = String((result && result.conversation_id) || '') || convId
+          } catch (err) {
+            if (String(err).indexOf('conversation not found') !== -1) {
+              console.warn(
+                '[whatsapp] agentConversationId vencido (' +
+                  (tryIds[t] || 'novo') +
+                  ') — tentando conversa nova',
+              )
+              continue
+            }
+            // Falha controlada: sem resposta simulada, só log e segue (a Meta
+            // reenvia em caso de 5xx e a dedupe por waMessageId impede loop).
+            console.error('[whatsapp] erro chamando o agente de IA:', String(err))
+            break
+          }
         }
         if (!answer) continue
 
