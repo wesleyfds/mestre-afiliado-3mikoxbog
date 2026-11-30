@@ -674,6 +674,28 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
     console.error('[ai] falha carregando config do agente:', String(err))
   }
 
+  // Persona longa (>5000): knowledge vira MEMÓRIA RAG do agente e o
+  // system leva o resto (nome/tom/regras/handoff), truncado a 5000 só
+  // se ainda exceder — nunca corta o que está salvo no banco.
+  let sentSystem = persona
+  let memoryUsed = false
+  let systemTruncated = false
+  if (persona.length > 5000) {
+    memoryUsed = true
+    try {
+      $ai.agent('ma-vendedor-hest').putMemories([{ type: 'text', payload: { text: persona } }])
+    } catch (memErr) {
+      console.error('[ai] falha ao salvar persona na memória do agente:', String(memErr))
+      memoryUsed = false
+    }
+    const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
+    sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
+    if (sentSystem.length > 5000) {
+      sentSystem = sentSystem.slice(0, 5000)
+      systemTruncated = true
+    }
+  }
+
   // Padrão oficial do skip-agents: user_id REAL (o usuário logado) e
   // conversation_id da conversa nativa (nova quando o frontend não manda um).
   let answer = ''
@@ -687,7 +709,7 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
       user_id: auth.id,
       conversation_id: conv.id,
       message: message,
-      system: persona || undefined,
+      system: sentSystem || undefined,
     })
     answer = String((result && result.content) || '').trim()
     conversationId = String((result && result.conversation_id) || '') || conv.id
@@ -704,7 +726,27 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
     return e.json(502, { error: 'O agente de IA retornou uma resposta vazia.' })
   }
 
-  return e.json(200, { reply: answer, conversationId: conversationId })
+  console.log(
+    '[ai/agent/chat] persona: total=' +
+      persona.length +
+      ' systemEnv=' +
+      sentSystem.length +
+      ' memoria=' +
+      memoryUsed +
+      ' truncado=' +
+      systemTruncated,
+  )
+
+  return e.json(200, {
+    reply: answer,
+    conversationId: conversationId,
+    personaInfo: {
+      total: persona.length,
+      systemSent: sentSystem.length,
+      memoryUsed: memoryUsed,
+      truncated: systemTruncated,
+    },
+  })
 })
 
 // -------------------------------- resposta manual do atendente (Graph API real)

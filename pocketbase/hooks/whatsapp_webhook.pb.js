@@ -347,6 +347,29 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           persona = ''
         }
 
+        // Persona longa (>5000): knowledge vira MEMÓRIA RAG do agente e o
+        // system leva o resto (nome/tom/regras/handoff), truncado a 5000 só
+        // se ainda exceder — nunca corta o que está salvo no banco.
+        let sentSystem = persona
+        if (persona.length > 5000) {
+          try {
+            $ai
+              .agent('ma-vendedor-hest')
+              .putMemories([{ type: 'text', payload: { text: persona } }])
+          } catch (memErr) {
+            console.error(
+              '[whatsapp] falha ao salvar persona na memória do agente:',
+              String(memErr),
+            )
+          }
+          const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
+          sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
+          if (sentSystem.length > 5000) sentSystem = sentSystem.slice(0, 5000)
+          console.log(
+            '[whatsapp] persona longa: total=' + persona.length + ' systemEnv=' + sentSystem.length,
+          )
+        }
+
         // Memória nativa: UMA conversa do agente por conversa de WhatsApp
         let conversationId = String(conv.get('agentConversationId') || '')
         try {
@@ -370,7 +393,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             user_id: serviceUserId,
             conversation_id: conversationId || null,
             message: msgBody,
-            system: persona || undefined,
+            system: sentSystem || undefined,
           })
           answer = String((result && result.content) || '').trim()
         } catch (err) {
