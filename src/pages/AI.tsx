@@ -94,6 +94,9 @@ export const AIPage: React.FC = () => {
   const [chatHistory, setChatHistory] = useState<ChatMsg[]>([])
   const [waitingReply, setWaitingReply] = useState(false)
   const [chatError, setChatError] = useState<string | null>(null)
+  // Aviso de truncamento: o backend informa quando a persona enviada ao agente
+  // foi cortada (personaInfo.truncated) — o banco continua íntegro.
+  const [personaTruncated, setPersonaTruncated] = useState(false)
 
   // conversationId da conversa NATIVA do agente — persistido para o histórico
   // sobreviver ao F5 (a memória continua do lado do agente, no servidor).
@@ -224,9 +227,14 @@ export const AIPage: React.FC = () => {
       const res = (await pb.send('/backend/v1/ai/agent/chat', {
         method: 'POST',
         body: { message: text, conversationId: conversationId || '' },
-      })) as { reply?: string; conversationId?: string }
+      })) as {
+        reply?: string
+        conversationId?: string
+        personaInfo?: { truncated?: boolean }
+      }
       if (!res.reply) throw new Error('O agente não retornou resposta.')
       if (res.conversationId) setConversationId(String(res.conversationId))
+      setPersonaTruncated(!!res.personaInfo?.truncated)
       setChatHistory((prev) => [...prev, { role: 'assistant', content: res.reply as string }])
     } catch (e) {
       const msg = toUserMessage(e)
@@ -319,6 +327,15 @@ export const AIPage: React.FC = () => {
                     {chatError}
                   </p>
                 )}
+                {personaTruncated && (
+                  <p
+                    className="text-xs text-amber-700 dark:text-amber-400 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-2"
+                    role="alert"
+                  >
+                    A persona enviada ao agente excedeu o limite do envio e foi truncada; o banco
+                    continua íntegro (nada foi cortado no que está salvo).
+                  </p>
+                )}
               </div>
             </ScrollArea>
 
@@ -362,6 +379,7 @@ export const AIPage: React.FC = () => {
                   setConversationId(null)
                   setChatHistory([])
                   setChatError(null)
+                  setPersonaTruncated(false)
                   localStorage.removeItem('ma-ai-conversation-id')
                   localStorage.removeItem('ma-ai-chat-history')
                 }}
