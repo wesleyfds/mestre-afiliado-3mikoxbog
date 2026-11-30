@@ -271,6 +271,37 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
     console.error('[ai] falha carregando config do agente:', String(err))
   }
 
+  // Persona longa (>5000 no total): o chat() aceita até ~5000 caracteres no
+  // parâmetro 'system' — acima disso a chamada recusa com "Must be no more
+  // than 5000 character(s)". Estratégia em camadas: cabe → vai inteiro; não
+  // cabe → knowledge vira MEMÓRIA do agente (RAG, sem truncar) e o resto
+  // (persona sem knowledge) vai no 'system', truncado só se ainda exceder.
+  let sentSystem = ''
+  let memoryUsed = false
+  let systemTruncated = false
+  if (persona) {
+    if (persona.length <= 5000) {
+      sentSystem = persona
+    } else {
+      memoryUsed = true
+      try {
+        $ai.agent('ma-vendedor-hest').putMemories([{ type: 'text', payload: { text: persona } }])
+      } catch (memErr) {
+        console.error('[ai] falha ao salvar persona na memória do agente:', String(memErr))
+        memoryUsed = false
+      }
+      // Persona sem a base de conhecimento: nome, tom, regras de venda e
+      // handoff — o know-how operacional cabe no 'system' na esmagadora
+      // maioria dos casos; o knowledge (15k) fica na memória RAG.
+      const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
+      sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
+      if (sentSystem.length > 5000) {
+        sentSystem = sentSystem.slice(0, 5000)
+        systemTruncated = true
+      }
+    }
+  }
+
   // Padrão oficial do skip-agents: user_id REAL (o usuário logado) e
   // conversation_id da conversa nativa (nova quando o frontend não manda um).
   let answer = ''
@@ -284,7 +315,7 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
       user_id: auth.id,
       conversation_id: conv.id,
       message: message,
-      system: persona || undefined,
+      system: sentSystem || undefined,
     })
     answer = String((result && result.content) || '').trim()
     conversationId = String((result && result.conversation_id) || '') || conv.id
@@ -295,7 +326,31 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
     return e.json(502, { error: 'O agente de IA retornou uma resposta vazia.' })
   }
 
-  return e.json(200, { reply: answer, conversationId: conversationId })
+  // Aviso de truncamento: o chat de teste em /ia mostra ao administrador
+  // quando a persona enviada ao agente foi cortada (o banco continua íntegro).
+  let truncatedParts = []
+  if (systemTruncated) truncatedParts.push('system (persona sem knowledge)')
+  console.log(
+    '[ai/agent/chat] persona: total=' +
+      persona.length +
+      ' systemEnv=' +
+      sentSystem.length +
+      ' memoria=' +
+      memoryUsed +
+      ' truncado=' +
+      systemTruncated,
+  )
+
+  return e.json(200, {
+    reply: answer,
+    conversationId: conversationId,
+    personaInfo: {
+      total: persona.length,
+      systemSent: sentSystem.length,
+      memoryUsed: memoryUsed,
+      truncated: systemTruncated,
+    },
+  })
 })
 
 // ------------------------------------------- ler a persona do agente (GET)
