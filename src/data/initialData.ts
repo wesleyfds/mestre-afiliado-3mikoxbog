@@ -22,6 +22,15 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
     path: '/dashboard',
   },
   {
+    key: 'products',
+    name: 'Produtos',
+    description: 'Catálogo de produtos com mídias, ofertas, preços e links de checkout',
+    commercial: true,
+    category: 'comercial',
+    icon: 'Package',
+    path: '/produtos',
+  },
+  {
     key: 'attendance',
     name: 'Atendimento',
     description: 'Caixa de entrada unificada multicanal (WhatsApp, Instagram, Webchat)',
@@ -356,6 +365,7 @@ export const INITIAL_DEPARTMENTS: Department[] = [
 
 const ALL_MODULE_KEYS: ModuleKey[] = [
   'dashboard',
+  'products',
   'attendance',
   'ai',
   'crm',

@@ -11,6 +11,7 @@ export type SystemRole =
 
 export type ModuleKey =
   | 'dashboard'
+  | 'products'
   | 'attendance'
   | 'ai'
   | 'crm'

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T23:12:32.889Z",
+  "generatedAt": "2026-11-30T23:15:26.225Z",
   "collections": [
     {
       "name": "users",
@@ -1040,6 +1040,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "media",
+          "type": "file",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

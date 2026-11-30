@@ -27,6 +27,7 @@ import {
 } from '@/pages/FutureModules'
 import { AttendancePage } from '@/pages/Attendance'
 import { AIPage } from '@/pages/AI'
+import { ProductsPage } from '@/pages/Products'
 
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
@@ -52,6 +53,7 @@ const App = () => (
               {/* Ready architecture for future modules */}
               <Route path="/atendimento" element={<AttendancePage />} />
               <Route path="/ia" element={<AIPage />} />
+              <Route path="/produtos" element={<ProductsPage />} />
               <Route path="/crm" element={<CRMPage />} />
               <Route path="/automacoes" element={<AutomationsPage />} />
               <Route path="/pedidos" element={<SalesOrdersPage />} />
