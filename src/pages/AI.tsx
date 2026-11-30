@@ -21,15 +21,19 @@ interface AgentPersona {
   knowledge: string
 }
 
-// Limites por campo — IGUAIS aos do backend (10.000 nos campos de texto da
-// persona, validados lá também) e refletidos aqui com mensagem clara.
-export const PERSONA_FIELD_LIMITS: Record<keyof Omit<AgentPersona, never>, number> = {
-  agentName: 120,
-  tone: 10000,
-  salesRules: 10000,
-  handoffRules: 10000,
-  knowledge: 10000,
-}
+// Comprimento máximo do nome da atendente (única validação de tamanho que
+// permanece — os campos de texto da persona NÃO têm mais limite de
+// caracteres, nem no frontend nem no backend).
+export const PERSONA_NAME_MAX = 120
+export const PERSONA_FIELDS = [
+  'agentName',
+  'tone',
+  'salesRules',
+  'handoffRules',
+  'knowledge',
+] as const
+export type PersonaFieldKey = (typeof PERSONA_FIELDS)[number]
+const PERSONA_FIELD_KEYS = PERSONA_FIELDS as readonly (keyof AgentPersona)[]
 
 interface ChatMsg {
   role: 'user' | 'assistant'
@@ -74,8 +78,9 @@ const saveDraft = (p: AgentPersona | null) => {
   }
 }
 const personaEquals = (a: AgentPersona | null, b: AgentPersona | null): boolean =>
-  !!a && !!b && PERSONA_FIELD_LIMITS_KEYS.every((k) => (a[k] || '') === (b[k] || ''))
-const PERSONA_FIELD_LIMITS_KEYS = Object.keys(PERSONA_FIELD_LIMITS) as Array<keyof AgentPersona>
+  !!a && !!b && PERSONA_FIELD_KEYS.every((k) => (a[k] || '') === (b[k] || ''))
+export const PERSONA_FIELD_KEYS_EXPORT = PERSONA_FIELD_KEYS
+export const personaFieldsEqual = personaEquals
 
 export const AIPage: React.FC = () => {
   const { currentUser } = useApp()
@@ -172,17 +177,8 @@ export const AIPage: React.FC = () => {
 
   const handleSavePersona = async () => {
     if (!persona) return
-    // Validação ANTES de enviar — cada campo tem limite próprio, com mensagem
-    // clara (o backend valida de novo e responde 400 por campo).
-    for (const key of PERSONA_FIELD_LIMITS_KEYS) {
-      const value = persona[key] || ''
-      if (value.length > PERSONA_FIELD_LIMITS[key]) {
-        toast.error(
-          `${FIELD_LABELS[key]} excede o limite de ${PERSONA_FIELD_LIMITS[key]} caracteres (atual: ${value.length}). Reduza o texto e salve novamente.`,
-        )
-        return
-      }
-    }
+    // Sem validação de limite de caracteres: os campos de texto da persona
+    // aceitam qualquer comprimento (frontend e banco sem limite).
     setSavingPersona(true)
     try {
       await pb.send('/backend/v1/ai/agent/persona', {
@@ -194,7 +190,7 @@ export const AIPage: React.FC = () => {
       const reloaded = (await pb.send('/backend/v1/ai/agent/persona', {
         method: 'GET',
       })) as AgentPersona
-      const mismatches = PERSONA_FIELD_LIMITS_KEYS.filter(
+      const mismatches = PERSONA_FIELD_KEYS.filter(
         (k) => (reloaded[k] || '') !== (persona[k] || ''),
       )
       if (mismatches.length > 0) {
@@ -399,7 +395,7 @@ export const AIPage: React.FC = () => {
                   <Input
                     id="ai-agent-name"
                     value={persona.agentName}
-                    maxLength={PERSONA_FIELD_LIMITS.agentName}
+                    maxLength={PERSONA_NAME_MAX}
                     onChange={(e) => handlePersonaChange('agentName', e.target.value)}
                   />
                 </div>
@@ -412,9 +408,6 @@ export const AIPage: React.FC = () => {
                     value={persona.tone}
                     onChange={(e) => handlePersonaChange('tone', e.target.value)}
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    {persona.tone.length}/{PERSONA_FIELD_LIMITS.tone} caracteres
-                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-agent-rules">Regras de venda</Label>
@@ -425,9 +418,6 @@ export const AIPage: React.FC = () => {
                     value={persona.salesRules}
                     onChange={(e) => handlePersonaChange('salesRules', e.target.value)}
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    {persona.salesRules.length}/{PERSONA_FIELD_LIMITS.salesRules} caracteres
-                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-agent-handoff">Quando escalar para humano</Label>
@@ -438,9 +428,6 @@ export const AIPage: React.FC = () => {
                     value={persona.handoffRules}
                     onChange={(e) => handlePersonaChange('handoffRules', e.target.value)}
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    {persona.handoffRules.length}/{PERSONA_FIELD_LIMITS.handoffRules} caracteres
-                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="ai-agent-knowledge">Base de conhecimento</Label>
@@ -451,9 +438,6 @@ export const AIPage: React.FC = () => {
                     value={persona.knowledge}
                     onChange={(e) => handlePersonaChange('knowledge', e.target.value)}
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    {persona.knowledge.length}/{PERSONA_FIELD_LIMITS.knowledge} caracteres
-                  </p>
                 </div>
                 <Button
                   onClick={handleSavePersona}

@@ -373,47 +373,14 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
 
   // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
+  // Sem validação de limite de caracteres: os campos de texto da persona
+  // aceitam QUALQUER comprimento (o banco também não tem limite — migração
+  // 1750000209 removeu o max dos TextFields).
   const salesRules = String(body.salesRules || body.rules || '')
   const handoffRules = String(body.handoffRules || '')
   const agentName = String(body.agentName || '')
   const tone = String(body.tone || '')
   const knowledge = String(body.knowledge || '')
-
-  // Validação de limite ANTES de gravar — 400 claro, sem 200 enganoso.
-  const LIMITS = {
-    agentName: 120,
-    tone: 10000,
-    salesRules: 10000,
-    handoffRules: 10000,
-    knowledge: 10000,
-  }
-  const labels = {
-    agentName: 'Nome da atendente',
-    tone: 'Tom de voz',
-    salesRules: 'Regras de venda',
-    handoffRules: 'Regras de transferência',
-    knowledge: 'Base de conhecimento',
-  }
-  const values = {
-    agentName: agentName,
-    tone: tone,
-    salesRules: salesRules,
-    handoffRules: handoffRules,
-    knowledge: knowledge,
-  }
-  for (const fieldName of Object.keys(LIMITS)) {
-    if (values[fieldName].length > LIMITS[fieldName]) {
-      return e.json(400, {
-        error:
-          labels[fieldName] +
-          ' excede o limite de ' +
-          LIMITS[fieldName] +
-          ' caracteres (atual: ' +
-          values[fieldName].length +
-          ').',
-      })
-    }
-  }
 
   let rec
   try {
@@ -512,47 +479,14 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
 
   // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
+  // Sem validação de limite de caracteres: os campos de texto da persona
+  // aceitam QUALQUER comprimento (o banco também não tem limite — migração
+  // 1750000209 removeu o max dos TextFields).
   const salesRules = String(body.salesRules || body.rules || '')
   const handoffRules = String(body.handoffRules || '')
   const agentName = String(body.agentName || '')
   const tone = String(body.tone || '')
   const knowledge = String(body.knowledge || '')
-
-  // Validação de limite ANTES de gravar — 400 claro, sem 200 enganoso.
-  const LIMITS = {
-    agentName: 120,
-    tone: 10000,
-    salesRules: 10000,
-    handoffRules: 10000,
-    knowledge: 10000,
-  }
-  const labels = {
-    agentName: 'Nome da atendente',
-    tone: 'Tom de voz',
-    salesRules: 'Regras de venda',
-    handoffRules: 'Regras de transferência',
-    knowledge: 'Base de conhecimento',
-  }
-  const values = {
-    agentName: agentName,
-    tone: tone,
-    salesRules: salesRules,
-    handoffRules: handoffRules,
-    knowledge: knowledge,
-  }
-  for (const fieldName of Object.keys(LIMITS)) {
-    if (values[fieldName].length > LIMITS[fieldName]) {
-      return e.json(400, {
-        error:
-          labels[fieldName] +
-          ' excede o limite de ' +
-          LIMITS[fieldName] +
-          ' caracteres (atual: ' +
-          values[fieldName].length +
-          ').',
-      })
-    }
-  }
 
   let rec
   try {
