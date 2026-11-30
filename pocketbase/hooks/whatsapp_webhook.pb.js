@@ -47,8 +47,10 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         { i: integ.id },
       )
       let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
+      let keySource = 'env'
       if (key.length !== 32) {
         key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+        keySource = 'derivada'
       }
       // encryptedPayload é campo json: .get() devolve os bytes crus — ler com
       // getString + JSON.parse, senão o decrypt recebe lixo ("illegal base64 data").
@@ -62,7 +64,12 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         }
       } catch (_) {}
       console.log(
-        '[whatsapp] verify-token: decrypt len=' + cipherTxt.length + ' parsed=' + cipherParsed,
+        '[whatsapp] verify-token: decrypt len=' +
+          cipherTxt.length +
+          ' parsed=' +
+          cipherParsed +
+          ' keySource=' +
+          keySource,
       )
       const plain = $security.decrypt(cipherTxt, key)
       const payload = JSON.parse(plain)
