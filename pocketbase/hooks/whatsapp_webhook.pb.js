@@ -46,12 +46,6 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         'integration = {:i}',
         { i: integ.id },
       )
-      let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
-      let keySource = 'env'
-      if (key.length !== 32) {
-        key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-        keySource = 'derivada'
-      }
       // encryptedPayload é campo json: .get() devolve os bytes crus — ler com
       // getString + JSON.parse, senão o decrypt recebe lixo ("illegal base64 data").
       let cipherTxt = String(credRec.getString('encryptedPayload') || '')
@@ -63,6 +57,20 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           cipherParsed = true
         }
       } catch (_) {}
+      // Decrypt resiliente: tenta a chave fixa (env MA_ENCRYPTION_KEY) e, se
+      // falhar, a derivada — credenciais cifradas antes da env existir continuam
+      // legíveis em qualquer estado da variável.
+      const envKey = $os.getenv('MA_ENCRYPTION_KEY') || ''
+      const derKey = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+      let plain = ''
+      let keySource = 'derivada'
+      if (envKey.length === 32) {
+        try {
+          plain = $security.decrypt(cipherTxt, envKey)
+          keySource = 'env'
+        } catch (_) {}
+      }
+      if (!plain) plain = $security.decrypt(cipherTxt, derKey)
       console.log(
         '[whatsapp] verify-token: decrypt len=' +
           cipherTxt.length +
@@ -71,7 +79,6 @@ routerAdd('GET', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           ' keySource=' +
           keySource,
       )
-      const plain = $security.decrypt(cipherTxt, key)
       const payload = JSON.parse(plain)
       verifyToken = String(payload.verifyToken || '')
     }
@@ -117,10 +124,6 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
   }
   if (bodyHash) {
     const dupKey = 'webhook_payload:' + companyId + ':' + bodyHash
-    let dupPayload = 0
-    try {
-      dupPayload = $app.countRecords('audit_logs') && 0 // placeholder evitado abaixo
-    } catch (_) {}
     // findFirstRecordByFilter lança quando não acha — try/catch é o caminho
     let seenPayload = null
     try {
@@ -160,17 +163,25 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         'integration = {:i}',
         { i: integSig.id },
       )
-      let keySig = $os.getenv('MA_ENCRYPTION_KEY') || ''
-      if (keySig.length !== 32) {
-        keySig = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-      }
       // encryptedPayload é campo json: ler com getString + JSON.parse.
       let cipherSig = String(credRecSig.getString('encryptedPayload') || '')
       try {
         const parsedSig = JSON.parse(cipherSig)
         if (typeof parsedSig === 'string' && parsedSig) cipherSig = parsedSig
       } catch (_) {}
-      const payloadSig = JSON.parse($security.decrypt(cipherSig, keySig))
+      // Decrypt resiliente: env fixa primeiro, derivada como fallback.
+      const envKeySig = $os.getenv('MA_ENCRYPTION_KEY') || ''
+      const derKeySig = $security
+        .hs256('ma-enc', $app.settings().meta.appName + '::ma')
+        .slice(0, 32)
+      let plainSig = ''
+      if (envKeySig.length === 32) {
+        try {
+          plainSig = $security.decrypt(cipherSig, envKeySig)
+        } catch (_) {}
+      }
+      if (!plainSig) plainSig = $security.decrypt(cipherSig, derKeySig)
+      const payloadSig = JSON.parse(plainSig)
       appSecret = String(payloadSig.appSecret || '')
     }
   } catch (_) {
@@ -249,116 +260,72 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           conv = new Record($app.findCollectionByNameOrId('wa_conversations'))
           conv.set('companyId', companyId)
           conv.set('contactPhone', String(msg.from || ''))
-          conv.set('contactName', profileName || '')
+          conv.set('contactName', String(profileName || ''))
           conv.set('aiPaused', false)
-          conv.set('lastMessageAt', new Date().toISOString())
           $app.save(conv)
         }
 
-        // Armazena a mensagem recebida (grava o waMessageId — é a marca de
-        // "processado" para a idempotência por mensagem)
-        const rec = new Record($app.findCollectionByNameOrId('wa_messages'))
-        rec.set('companyId', companyId)
-        rec.set('conversation', conv.id)
-        rec.set('direction', 'in')
-        rec.set('senderType', 'contact')
-        rec.set('waMessageId', msgId)
-        rec.set('type', String(msg.type || 'text'))
-        rec.set('body', msgBody)
-        rec.set('deliveryStatus', 'received')
-        $app.save(rec)
+        // Registra a mensagem de entrada
+        const inRec = new Record($app.findCollectionByNameOrId('wa_messages'))
+        inRec.set('companyId', companyId)
+        inRec.set('conversation', conv.id)
+        inRec.set('direction', 'in')
+        inRec.set('senderType', 'contact')
+        inRec.set('waMessageId', msgId)
+        inRec.set('type', isText ? 'text' : String(msg.type || 'desconhecido'))
+        inRec.set('body', msgBody)
+        inRec.set('deliveryStatus', 'received')
+        $app.save(inRec)
 
         conv.set('lastMessageAt', new Date().toISOString())
-        conv.set('lastMessagePreview', String(msgBody || '').slice(0, 200))
+        conv.set('lastMessagePreview', String(msgBody).slice(0, 200))
         $app.save(conv)
 
-        // Handoff: se a conversa está em atendimento humano, a IA não responde.
-        let paused = false
-        try {
-          paused = conv.getBool('aiPaused')
-        } catch {
-          paused = false
-        }
-        if (paused || !isText) continue
-
-        // ---------------- resposta do agente nativo de IA ----------------
-        let cfg = { agentName: '', tone: '', rules: '', knowledge: '' }
-        try {
-          const cfgRec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
-            c: companyId,
-          })
-          if (cfgRec) {
-            cfg = {
-              agentName: cfgRec.getString('agentName') || '',
-              tone: cfgRec.getString('tone') || '',
-              rules: cfgRec.getString('rules') || '',
-              knowledge: cfgRec.getString('knowledge') || '',
-            }
-          }
-        } catch (err) {
-          console.error('[whatsapp] falha carregando config do agente:', String(err))
+        // handoff: conversa com atendimento humano — a IA não responde
+        if (conv.getBool('aiPaused')) {
+          continue
         }
 
-        // Histórico recente para contexto (o mais antigo primeiro) — complementa
-        // a memória nativa do agente (o runtime já guarda as rodadas passadas).
-        const history = []
-        try {
-          const recent = $app.findRecordsByFilter(
-            'wa_messages',
-            'conversation = {:c}',
-            '-created',
-            12,
-            0,
-            { c: conv.id },
-          )
-          for (let i = recent.length - 1; i >= 0; i--) {
-            const m = recent[i]
-            history.push({
-              role: m.getString('direction') === 'in' ? 'user' : 'assistant',
-              content: m.getString('body'),
-            })
-          }
-        } catch (err) {
-          console.error('[whatsapp] falha carregando histórico:', String(err))
-        }
-
-        const personaParts = []
-        if (cfg.agentName) personaParts.push('Seu nome é ' + cfg.agentName + '.')
-        if (cfg.tone) personaParts.push('Estilo de conversa: ' + cfg.tone)
-        if (cfg.rules) personaParts.push('Regras de atendimento: ' + cfg.rules)
-        if (cfg.knowledge) personaParts.push('Base de conhecimento dos produtos:\n' + cfg.knowledge)
-        const persona = personaParts.join('\n\n')
-
-        // user_id REAL: superadmin dono da empresa (resolvido dinamicamente).
+        // ---------------- agente de IA (resposta da Clara) ----------------
+        // user_id: superadmin DONO da empresa (usuário real, nunca sintético)
         let serviceUserId = ''
         try {
-          const superRec = $app.findFirstRecordByFilter(
-            'users',
-            "companyId = {:c} && role = 'superadmin'",
-            { c: companyId },
-          )
-          serviceUserId = String(superRec.id || '')
-        } catch (err) {
-          console.error('[whatsapp] nenhum superadmin para a empresa:', String(err))
+          const owner = $app.findFirstRecordByFilter('users', 'companyId = {:c} && role = {:r}', {
+            c: companyId,
+            r: 'superadmin',
+          })
+          serviceUserId = owner.id
+        } catch (ownerErr) {
+          console.error('[whatsapp] superadmin da empresa não encontrado:', String(ownerErr))
+          continue
         }
-        if (!serviceUserId) continue
 
-        // UMA conversa nativa por conversa de WhatsApp (memória individual).
+        // Persona da Clara (ai_agent_configs por empresa)
+        let persona = ''
+        try {
+          const cfg = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
+            c: companyId,
+          })
+          persona = String(cfg.get('rules') || '')
+        } catch (_) {
+          persona = ''
+        }
+
+        // Memória nativa: UMA conversa do agente por conversa de WhatsApp
         let conversationId = String(conv.get('agentConversationId') || '')
         try {
           if (!conversationId) {
-            const convNative = $ai
-              .agent('ma-vendedor-hest')
-              .getOrCreateConversation({ user_id: serviceUserId, id: null })
-            conversationId = String(convNative.id || '')
-            if (conversationId) {
-              conv.set('agentConversationId', conversationId)
-              $app.save(conv)
-            }
+            const created = $ai.agent('ma-vendedor-hest').createConversation({
+              user_id: serviceUserId,
+              id: 'wa_' + conv.id,
+            })
+            conversationId = String((created && created.id) || '')
+            conv.set('agentConversationId', conversationId)
+            $app.save(conv)
           }
-        } catch (err) {
-          console.error('[whatsapp] erro criando conversa nativa do agente:', String(err))
-          continue
+        } catch (convErr) {
+          console.error('[whatsapp] erro criando conversa do agente:', String(convErr))
+          conversationId = ''
         }
 
         let answer = ''
@@ -393,17 +360,25 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             'integration = {:i}',
             { i: integ.id },
           )
-          let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
-          if (key.length !== 32) {
-            key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-          }
           // encryptedPayload é campo json: ler com getString + JSON.parse.
           let cipherSend = String(credRec.getString('encryptedPayload') || '')
           try {
             const parsedSend = JSON.parse(cipherSend)
             if (typeof parsedSend === 'string' && parsedSend) cipherSend = parsedSend
           } catch (_) {}
-          const payload = JSON.parse($security.decrypt(cipherSend, key))
+          // Decrypt resiliente: env fixa primeiro, derivada como fallback.
+          const envKeySend = $os.getenv('MA_ENCRYPTION_KEY') || ''
+          const derKeySend = $security
+            .hs256('ma-enc', $app.settings().meta.appName + '::ma')
+            .slice(0, 32)
+          let plainSend = ''
+          if (envKeySend.length === 32) {
+            try {
+              plainSend = $security.decrypt(cipherSend, envKeySend)
+            } catch (_) {}
+          }
+          if (!plainSend) plainSend = $security.decrypt(cipherSend, derKeySend)
+          const payload = JSON.parse(plainSend)
           if (!payload.accessToken || !phoneNumberId) continue
 
           const res = $http.send({

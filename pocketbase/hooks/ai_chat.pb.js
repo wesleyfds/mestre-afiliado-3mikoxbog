@@ -76,17 +76,23 @@ routerAdd('POST', '/backend/v1/whatsapp/test-connection', (e) => {
         'integration = {:i}',
         { i: integ.id },
       )
-      let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
-      if (key.length !== 32) {
-        key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-      }
       // encryptedPayload é campo json: ler com getString + JSON.parse.
       let cipherTxt = String(credRec.getString('encryptedPayload') || '')
       try {
         const parsedCipher = JSON.parse(cipherTxt)
         if (typeof parsedCipher === 'string' && parsedCipher) cipherTxt = parsedCipher
       } catch (_) {}
-      payload = JSON.parse($security.decrypt(cipherTxt, key))
+      // Decrypt resiliente: env fixa primeiro, derivada como fallback.
+      const envKey = $os.getenv('MA_ENCRYPTION_KEY') || ''
+      const derKey = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+      let plainTxt = ''
+      if (envKey.length === 32) {
+        try {
+          plainTxt = $security.decrypt(cipherTxt, envKey)
+        } catch (_) {}
+      }
+      if (!plainTxt) plainTxt = $security.decrypt(cipherTxt, derKey)
+      payload = JSON.parse(plainTxt)
     } catch (err) {
       return e.json(400, {
         error:
@@ -588,17 +594,23 @@ routerAdd('POST', '/backend/v1/whatsapp/conversations/{id}/reply', (e) => {
     const credRec = $app.findFirstRecordByFilter('integration_credentials', 'integration = {:i}', {
       i: integ.id,
     })
-    let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
-    if (key.length !== 32) {
-      key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-    }
     // encryptedPayload é campo json: ler com getString + JSON.parse.
     let cipherReply = String(credRec.getString('encryptedPayload') || '')
     try {
       const parsedReply = JSON.parse(cipherReply)
       if (typeof parsedReply === 'string' && parsedReply) cipherReply = parsedReply
     } catch (_) {}
-    const payload = JSON.parse($security.decrypt(cipherReply, key))
+    // Decrypt resiliente: env fixa primeiro, derivada como fallback.
+    const envKeyR = $os.getenv('MA_ENCRYPTION_KEY') || ''
+    const derKeyR = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+    let plainR = ''
+    if (envKeyR.length === 32) {
+      try {
+        plainR = $security.decrypt(cipherReply, envKeyR)
+      } catch (_) {}
+    }
+    if (!plainR) plainR = $security.decrypt(cipherReply, derKeyR)
+    const payload = JSON.parse(plainR)
     accessToken = String(payload.accessToken || '')
     phoneNumberId = String(payload.phoneNumberId || '')
   } catch (err) {

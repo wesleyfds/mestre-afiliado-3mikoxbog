@@ -454,10 +454,15 @@ routerAdd('POST', '/backend/v1/companies/{companyId}/integrations/{provider}/cre
   }
 
   // Criptografa e grava as credenciais (upsert em integration_credentials).
+  // Chave fixa (env MA_ENCRYPTION_KEY); a derivada é só fallback se a env não
+  // existir — manter a env definida garante consistência entre deploys.
   let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
+  let keySourceSave = 'env'
   if (key.length !== 32) {
     key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+    keySourceSave = 'derivada'
   }
+  console.log('[credentials-upsert] cifrando com chave: ' + keySourceSave)
   const cipher = $security.encrypt(JSON.stringify(creds), key)
 
   let credRec
@@ -554,10 +559,6 @@ routerAdd('GET', '/backend/v1/companies/{companyId}/integrations/{provider}/cred
     const credRec = $app.findFirstRecordByFilter('integration_credentials', 'integration = {:i}', {
       i: integ.id,
     })
-    let key = $os.getenv('MA_ENCRYPTION_KEY') || ''
-    if (key.length !== 32) {
-      key = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
-    }
     // encryptedPayload é campo json: .get() devolve os bytes crus — ler com
     // getString + JSON.parse, senão o decrypt recebe lixo ("illegal base64 data").
     let cipherTxt = String(credRec.getString('encryptedPayload') || '')
@@ -565,7 +566,18 @@ routerAdd('GET', '/backend/v1/companies/{companyId}/integrations/{provider}/cred
       const parsedCipher = JSON.parse(cipherTxt)
       if (typeof parsedCipher === 'string' && parsedCipher) cipherTxt = parsedCipher
     } catch (_) {}
-    const payload = JSON.parse($security.decrypt(cipherTxt, key)) || {}
+    // Decrypt resiliente: env fixa primeiro, derivada como fallback (credenciais
+    // cifradas antes da env existir continuam legíveis em qualquer estado).
+    const envKey = $os.getenv('MA_ENCRYPTION_KEY') || ''
+    const derKey = $security.hs256('ma-enc', $app.settings().meta.appName + '::ma').slice(0, 32)
+    let plainTxt = ''
+    if (envKey.length === 32) {
+      try {
+        plainTxt = $security.decrypt(cipherTxt, envKey)
+      } catch (_) {}
+    }
+    if (!plainTxt) plainTxt = $security.decrypt(cipherTxt, derKey)
+    const payload = JSON.parse(plainTxt) || {}
 
     const mask = (v) => {
       const s = String(v || '')
