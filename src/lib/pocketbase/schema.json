@@ -898,24 +898,28 @@
         {
           "name": "agentName",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         },
         {
           "name": "tone",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         },
         {
           "name": "rules",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         },
         {
           "name": "knowledge",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         },
@@ -942,12 +946,14 @@
         {
           "name": "salesRules",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         },
         {
           "name": "handoffRules",
           "type": "text",
+          "max": 200000,
           "required": false,
           "system": false
         }

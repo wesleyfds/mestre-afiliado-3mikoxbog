@@ -359,84 +359,8 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         // Clara cita produtos, preços e links do banco, nunca inventa. Mesma
         // montagem do chat de teste (ai_chat.pb.js). Sem catálogo ativo, a
         // instrução manda avisar o cliente com clareza.
-        let catalog = ''
-        let catalogCount = 0
-        try {
-          const prods = $app.findRecordsByFilter(
-            'products',
-            "company = {:c} && status = 'active'",
-            'created',
-            50,
-            0,
-            { c: companyId },
-          )
-          for (const p of prods) {
-            const pName = String(p.getString('name') || '')
-            if (!pName) continue
-            let offerLines = []
-            try {
-              const offers = $app.findRecordsByFilter(
-                'product_offers',
-                "company = {:c} && product = {:p} && status = 'active'",
-                'price',
-                20,
-                0,
-                { c: companyId, p: p.id },
-              )
-              for (const o of offers) {
-                catalogCount++
-                const price = o.getFloat('price') || 0
-                const priceStr =
-                  'R$ ' +
-                  price
-                    .toFixed(2)
-                    .replace('.', ',')
-                    .replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-                let line = '  - ' + String(o.getString('name') || 'oferta') + ': ' + priceStr
-                const inst = String(o.getString('installments') || '').trim()
-                if (inst) line += ' (parcelas: ' + inst.slice(0, 120) + ')'
-                const url = String(o.getString('checkoutUrl') || '').trim()
-                if (url) line += ' — link de compra: ' + url
-                offerLines.push(line)
-              }
-            } catch (offerErr) {
-              console.error(
-                '[whatsapp] falha lendo ofertas do produto ' + p.id + ':',
-                String(offerErr),
-              )
-            }
-            let block = '- ' + pName
-            const descr = String(p.getString('description') || '').trim()
-            if (descr) block += ': ' + descr
-            const pres = String(p.getString('presentation') || '').trim()
-            if (pres) block += '. Apresentação: ' + pres
-            if (offerLines.length) block += '\n' + offerLines.join('\n')
-            catalog += block + '\n'
-          }
-          console.log(
-            '[whatsapp] catalogo: empresa=' +
-              companyId +
-              ' produtos=' +
-              prods.length +
-              ' ofertas=' +
-              catalogCount,
-          )
-        } catch (catErr) {
-          catalog = ''
-          catalogCount = 0
-          console.error(
-            '[whatsapp] falha montando catalogo (a IA será instruída a avisar):',
-            String(catErr),
-          )
-        }
-        if (catalog) {
-          persona +=
-            '\n\nCATÁLOGO ATUAL — use APENAS os produtos e ofertas abaixo, com estes preços e links. NUNCA invente produto, preço ou link fora desta lista. Se o que o cliente procura não estiver aqui, diga que não há (ou que não tem certeza) e ofereça o que existe:\n' +
-            catalog
-        } else {
-          persona +=
-            '\n\nCATÁLOGO: a consulta ao catálogo de produtos não retornou itens ativos agora. NUNCA invente produto, preço ou link: se perguntarem sobre produtos, informe com clareza que não há produtos disponíveis no momento e ofereça encaminhar a um atendente humano.'
-        }
+        const catalogContext = require(__hooks + '/lib/catalog_context.js')
+        persona += '\n\n' + catalogContext.build($app, companyId)
 
         // Persona por empresa: o runtime nativo NÃO honra o parâmetro 'system'
         // por chamada (prova da corrida g4, 2026-12-01). A persona da empresa,
@@ -476,13 +400,9 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             // Primeira mensagem da conversa do agente leva persona + catálogo
             // + a mensagem do cliente; as seguintes vão sozinhas. No retry
             // (id vencido) a conversa é nova e a persona vai de novo.
-            const msgThisTry =
-              t === 0 && tryIds[t]
-                ? msgBody
-                : 'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
-                  persona +
-                  '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
-                  msgBody
+            // Compartilha a política do chat e atualiza persona/catálogo em cada turno.
+            const care = require(__hooks + '/lib/customer_care.js')
+            const msgThisTry = care.buildMessage(persona, msgBody)
             result = $ai.agent('ma-vendedor-hest').chat({
               user_id: serviceUserId,
               conversation_id: convId,
