@@ -500,8 +500,8 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
       let changedPre = false
       for (const name of freeTextPre) {
         const f = colPre.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0) {
-          f.max = 0
+        if (f && (f.max === undefined || f.max === null || f.max !== 200000)) {
+          f.max = 200000
           changedPre = true
         }
       }
@@ -509,7 +509,7 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
         $app.save(colPre)
         maxCured = true
         console.warn(
-          '[ai/persona] cura pre-flight: max 5000 religado pelo publish — zerado ao vivo',
+          '[ai/persona] cura pre-flight: max religado pelo publish — reafirmado em 200000',
         )
         // Coleção alterada: o rec antigo carrega validadores defasados — reler.
         rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
@@ -533,9 +533,9 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
       let changed = false
       for (const name of freeText) {
         const field = colCure.fields.getByName(name)
-        if (field && field.max !== undefined && field.max !== null && field.max !== 0) {
+        if (field && (field.max === undefined || field.max === null || field.max !== 200000)) {
           cured.push(name + '=' + String(field.max))
-          field.max = 0
+          field.max = 200000
           changed = true
         }
       }
@@ -701,15 +701,15 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
       let changedPre = false
       for (const name of freeTextPre) {
         const f = colPre.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0) {
-          f.max = 0
+        if (f && (f.max === undefined || f.max === null || f.max !== 200000)) {
+          f.max = 200000
           changedPre = true
         }
       }
       if (changedPre) {
         $app.save(colPre)
         maxCured = true
-        console.warn('[ai/agent/persona] cura pre-flight: max 5000 zerado ao vivo')
+        console.warn('[ai/agent/persona] cura pre-flight: max reafirmado em 200000')
         rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
         rec.set('agentName', agentName)
         rec.set('tone', tone)
@@ -730,9 +730,9 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
       let changed = false
       for (const name of freeText) {
         const field = colCure.fields.getByName(name)
-        if (field && field.max !== undefined && field.max !== null && field.max !== 0) {
+        if (field && (field.max === undefined || field.max === null || field.max !== 200000)) {
           cured.push(name + '=' + String(field.max))
-          field.max = 0
+          field.max = 200000
           changed = true
         }
       }
@@ -1037,6 +1037,84 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
       truncated: systemTruncated,
     },
   })
+})
+
+// ---------------------- descrição das mídias do produto (migração 1750000221)
+// POST /backend/v1/products/{productId}/media-info
+// body: { info: { "nome-do-arquivo.jpg": "o que é a foto/vídeo e quando a IA usa" } }
+// JSON MERGE por arquivo: chaves não enviadas são PRESERVADAS (remover mídia é
+// ação separada, na galeria; aqui um save não pode apagar a descrição das outras).
+routerAdd('POST', '/backend/v1/products/{productId}/media-info', (e) => {
+  const auth = e.auth
+  if (!auth) return e.json(401, { error: 'Não autenticado.' })
+
+  const role = auth.get('role') || ''
+  if (role !== 'superadmin' && role !== 'company_admin') {
+    return e.json(403, { error: 'Apenas administradores podem editar as mídias.' })
+  }
+
+  // DEFAULTS PRIMEIRO, corpo por último (convenção desta instância).
+  const body = Object.assign({ info: null }, (e.requestInfo() && e.requestInfo().body) || {})
+
+  let prod
+  try {
+    prod = $app.findRecordById('products', e.request.pathValue('productId'))
+  } catch {
+    return e.json(404, { error: 'Produto não encontrado.' })
+  }
+  if (
+    role !== 'superadmin' &&
+    String(prod.get('company') || '') !== String(auth.get('companyId') || '')
+  ) {
+    return e.json(403, { error: 'Produto pertence a outra empresa.' })
+  }
+
+  // Normaliza o corpo: objeto plano { arquivo: texto }, chaves de arquivo válidas
+  // apenas (nada de caminho, nada de descrição vazia).
+  const incoming = {}
+  if (body.info && typeof body.info === 'object' && !(body.info instanceof Array)) {
+    for (const k in body.info) {
+      const fname = String(k || '').trim()
+      const desc = String(body.info[k] || '').trim()
+      if (fname && desc && fname.indexOf('/') === -1 && fname.indexOf('\\') === -1) {
+        incoming[fname] = desc
+      }
+    }
+  }
+
+  // Estado atual no banco (merge por arquivo)
+  let current = {}
+  try {
+    current = JSON.parse(String(prod.getString('media_info') || '') || '{}')
+  } catch (_) {
+    current = {}
+  }
+  if (!(current instanceof Object) || current instanceof Array) current = {}
+
+  for (const fname in incoming) current[fname] = incoming[fname]
+
+  // Descrições órfãs (arquivo removido da galeria) saem do JSON.
+  const mediaNames = prod.get('media')
+  const cleaned = {}
+  if (Array.isArray(mediaNames)) {
+    for (const fname of mediaNames) {
+      const f = String(fname)
+      if (current[f] !== undefined && current[f] !== null && String(current[f]).trim()) {
+        cleaned[f] = String(current[f])
+      }
+    }
+  }
+
+  prod.set('media_info', JSON.stringify(cleaned))
+  $app.save(prod)
+
+  let out = {}
+  try {
+    out = JSON.parse(String(prod.getString('media_info') || '') || '{}')
+  } catch (_) {
+    out = {}
+  }
+  return e.json(200, { ok: true, productId: prod.id, mediaInfo: out })
 })
 
 // -------------------------------- resposta manual do atendente (Graph API real)

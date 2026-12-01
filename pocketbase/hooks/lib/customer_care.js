@@ -37,24 +37,24 @@ routerAdd('GET', '/backend/v1/ai/persona-context', (e) => {
   if (role !== 'superadmin') companyId = String(auth.get('companyId') || '')
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para montar a persona.' })
 
-  // Cura do max no USO (PR 6147a1e): a publicação do projeto recria ai_agent_configs
-  // com max 5000 (TextField.max=0 aplica o PADRÃO de 5000 do PocketBase). Esta
-  // leitura é usada pelo chat e pelo webhook — se o publish religar o limite,
-  // ele é curado aqui antes de qualquer save de persona ou montagem de contexto.
+  // Cura do max no USO (PR 6147a1e; a causa raiz foi corrigida na migração
+  // 1750000221): a publicação do projeto recria ai_agent_configs com o max 5000
+  // padrão do PocketBase — se o publish religar o limite, ele volta a 200000
+  // AQUI, na leitura usada pelo chat e pelo webhook, antes de qualquer save.
   try {
     const col = $app.findCollectionByNameOrId('ai_agent_configs')
     const names = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
     let changed = false
     for (const n of names) {
       const f = col.fields.getByName(n)
-      if (f && f.max !== undefined && f.max !== null && f.max !== 0) {
-        f.max = 0
+      if (f && (f.max === undefined || f.max === null || f.max !== 200000)) {
+        f.max = 200000
         changed = true
       }
     }
     if (changed) {
       $app.save(col)
-      console.warn('[customer_care] cura pre-flight: max 5000 zerado ao vivo (uso da leitura)')
+      console.warn('[customer_care] cura pre-flight: max=200000 reafirmado ao vivo')
     }
   } catch (_) {}
 
@@ -88,5 +88,77 @@ routerAdd('GET', '/backend/v1/ai/persona-context', (e) => {
       )
     if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
   }
+
+  // Estratégia de conversa (pedido do dono): a Clara despejava preços e links de
+  // vários produtos de uma vez — bagunçado e nada persuasivo. A persona cadastrada
+  // NÃO é tocada; estas instruções entram como REGRA DE CONVERSA por cima dela.
+  parts.push(
+    'COMO VOCÊ CONVERSA (estratégia, vale para toda a conversa):\n' +
+      '1. Primeiro CONVERSE e entenda a pessoa: objetivo, rotina, o que ela busca. ' +
+      'Faça perguntas naturais de qualificação ANTES de mencionar qualquer produto — ' +
+      'no primeiro contato você NÃO menciona produto, preço nem link.\n' +
+      '2. Responda UMA pergunta por vez e FAÇA UMA pergunta por vez. Nada de listas.\n' +
+      '3. Cada mensagem tem NO MÁXIMO 2 frases curtas, como uma amiga atendendo no WhatsApp.\n' +
+      '4. Mencione no MÁXIMO UM produto por vez, e só quando o perfil da pessoa bater com ele. ' +
+      'Nunca cite dois ou mais produtos na mesma mensagem.\n' +
+      '5. Preço: só quando a pessoa PERGUNTAR. Link de checkout: só com intenção clara de compra ' +
+      '(ex.: "quero", "fechar", "como compro"). Nunca envie preço e link por iniciativa própria.\n' +
+      '6. Quando listar o catálogo (a pessoa pediu "quais produtos tem?" ou similar), responda ' +
+      'APENAS com os NOMES, em texto corrido ou lista curta — SEM preço, SEM link, SEM descrição ' +
+      'longa; emenda com UMA pergunta para entender o que ela procura.\n' +
+      '7. Termine quase sempre com uma pergunta curta que mantém a conversa viva.',
+  )
+
+  // Mídia descrita (migração 1750000221): products.media_info (JSON
+  // { nomeDoArquivo: descrição }) — o que é a foto/vídeo e QUANDO a Clara deve
+  // usar. A referência de arquivo no banco (products.media) fica disponível para
+  // a Clara LINKAR (via WhatsApp no webhook) quando o perfil do cliente bater com
+  // a descrição. Falha aqui nunca derruba o atendimento — só o bloco não vem.
+  try {
+    const mediaRecs = $app.findRecordsByFilter(
+      'products',
+      "company = {:c} && status = 'active'",
+      'created',
+      50,
+      0,
+      { c: companyId },
+    )
+    const mediaLines = []
+    for (const p of mediaRecs) {
+      let info = {}
+      try {
+        info = JSON.parse(String(p.getString('media_info') || '') || '{}')
+      } catch (_) {
+        info = {}
+      }
+      const names = p.get('media')
+      if (!Array.isArray(names) || names.length === 0) continue
+      for (const fname of names) {
+        const desc = String(info[String(fname)] || '').trim()
+        if (!desc) continue
+        mediaLines.push(
+          '- produto ' +
+            String(p.getString('name') || p.id) +
+            ' — arquivo ' +
+            String(fname) +
+            ': ' +
+            desc,
+        )
+      }
+    }
+    if (mediaLines.length) {
+      parts.push(
+        'MÍDIAS DO CATÁLOGO (fotos/vídeos com descrição do que mostram e quando usar). ' +
+          'Quando o perfil do cliente bater com a descrição, VOCÊ PODE ENVIAR — no WhatsApp ' +
+          '(webhook), cite o NOME DO ARQUIVO em colchetes, ex.: [imagem: nome-do-arquivo.jpg], ' +
+          'apenas UM por mensagem; o sistema anexa o arquivo real. NUNCA invente arquivo fora ' +
+          'desta lista:\n' +
+          mediaLines.join('\n'),
+      )
+    }
+  } catch (mediaErr) {
+    console.warn('[customer_care] mídias descritas indisponíveis:', String(mediaErr))
+  }
+
   return e.json(200, { companyId: companyId, persona: parts.join('\n\n') })
 })
