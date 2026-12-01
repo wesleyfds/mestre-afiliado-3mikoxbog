@@ -50,7 +50,13 @@ function harness(max = 200000) {
     chat: payload => { calls.push(payload); return { content: 'SPY: not a real AI answer', conversation_id: payload.conversation_id } },
   }
   const context = { $app: app, Record, console, __hooks: 'hooks',
-    require: modulePath => { assert.equal(modulePath, 'hooks/lib/customer_care.js'); return care.exports },
+    require: modulePath => {
+      if (modulePath === 'hooks/lib/customer_care.js') return care.exports
+      assert.equal(modulePath, 'hooks/lib/catalog_context.js')
+      const mod = { exports: {} }
+      vm.runInNewContext(fs.readFileSync(path.join(root, 'pocketbase/hooks/lib/catalog_context.js'), 'utf8'), { exports: mod.exports })
+      return mod.exports
+    },
     $ai: { agent: () => agent }, routerAdd: (method, url, fn) => routes.set(method + ' ' + url, fn) }
   vm.runInNewContext(source, context)
   return {

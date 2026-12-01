@@ -274,78 +274,8 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   // CATALOGO REAL (products + product_offers da empresa) injetado no system:
   // a Clara cita produtos, preços e links do banco — nunca inventa. Sem
   // catálogo ativo a instrução manda avisar o cliente com clareza.
-  let catalog = ''
-  let catalogCount = 0
-  try {
-    const prods = $app.findRecordsByFilter(
-      'products',
-      "company = {:c} && status = 'active'",
-      'created',
-      50,
-      0,
-      { c: companyId },
-    )
-    for (const p of prods) {
-      const pName = String(p.getString('name') || '')
-      if (!pName) continue
-      let offerLines = []
-      try {
-        const offers = $app.findRecordsByFilter(
-          'product_offers',
-          "company = {:c} && product = {:p} && status = 'active'",
-          'price',
-          20,
-          0,
-          { c: companyId, p: p.id },
-        )
-        for (const o of offers) {
-          catalogCount++
-          const price = o.getFloat('price') || 0
-          const priceStr =
-            'R$ ' +
-            price
-              .toFixed(2)
-              .replace('.', ',')
-              .replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-          let line = '  - ' + String(o.getString('name') || 'oferta') + ': ' + priceStr
-          const inst = String(o.getString('installments') || '').trim()
-          if (inst) line += ' (parcelas: ' + inst.slice(0, 120) + ')'
-          const url = String(o.getString('checkoutUrl') || '').trim()
-          if (url) line += ' — link de compra: ' + url
-          offerLines.push(line)
-        }
-      } catch (offerErr) {
-        console.error('[ai] falha lendo ofertas do produto ' + p.id + ':', String(offerErr))
-      }
-      let block = '- ' + pName
-      const descr = String(p.getString('description') || '').trim()
-      if (descr) block += ': ' + descr
-      const pres = String(p.getString('presentation') || '').trim()
-      if (pres) block += '. Apresentação: ' + pres
-      if (offerLines.length) block += '\n' + offerLines.join('\n')
-      catalog += block + '\n'
-    }
-    console.log(
-      '[ai] catalogo: empresa=' +
-        companyId +
-        ' produtos=' +
-        prods.length +
-        ' ofertas=' +
-        catalogCount,
-    )
-  } catch (catErr) {
-    catalog = ''
-    catalogCount = 0
-    console.error('[ai] falha montando catalogo (a IA será instruída a avisar):', String(catErr))
-  }
-  if (catalog) {
-    persona +=
-      '\n\nCATÁLOGO ATUAL — use APENAS os produtos e ofertas abaixo, com estes preços e links. NUNCA invente produto, preço ou link fora desta lista. Se o que o cliente procura não estiver aqui, diga que não há (ou que não tem certeza) e ofereça o que existe:\n' +
-      catalog
-  } else {
-    persona +=
-      '\n\nCATÁLOGO: a consulta ao catálogo de produtos não retornou itens ativos agora. NUNCA invente produto, preço ou link: se perguntarem sobre produtos, informe com clareza que não há produtos disponíveis no momento e ofereça encaminhar a um atendente humano.'
-  }
+  const catalogContext = require(__hooks + '/lib/catalog_context.js')
+  persona += '\n\n' + catalogContext.build($app, companyId)
 
   // Persona longa: o probe mediu que o parâmetro 'system' da chamada
   // $ai.agent().chat() aceita 12.000+ caracteres nesta instância — a persona
@@ -776,78 +706,8 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
   // a Clara cita produtos, preços e links do banco — nunca inventa. Mesma
   // montagem do webhook (whatsapp_webhook.pb.js). Sem catálogo ativo, a
   // instrução manda avisar o cliente com clareza.
-  let catalog = ''
-  let catalogCount = 0
-  try {
-    const prods = $app.findRecordsByFilter(
-      'products',
-      "company = {:c} && status = 'active'",
-      'created',
-      50,
-      0,
-      { c: companyId },
-    )
-    for (const p of prods) {
-      const pName = String(p.getString('name') || '')
-      if (!pName) continue
-      let offerLines = []
-      try {
-        const offers = $app.findRecordsByFilter(
-          'product_offers',
-          "company = {:c} && product = {:p} && status = 'active'",
-          'price',
-          20,
-          0,
-          { c: companyId, p: p.id },
-        )
-        for (const o of offers) {
-          catalogCount++
-          const price = o.getFloat('price') || 0
-          const priceStr =
-            'R$ ' +
-            price
-              .toFixed(2)
-              .replace('.', ',')
-              .replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-          let line = '  - ' + String(o.getString('name') || 'oferta') + ': ' + priceStr
-          const inst = String(o.getString('installments') || '').trim()
-          if (inst) line += ' (parcelas: ' + inst.slice(0, 120) + ')'
-          const url = String(o.getString('checkoutUrl') || '').trim()
-          if (url) line += ' — link de compra: ' + url
-          offerLines.push(line)
-        }
-      } catch (offerErr) {
-        console.error('[ai] falha lendo ofertas do produto ' + p.id + ':', String(offerErr))
-      }
-      let block = '- ' + pName
-      const descr = String(p.getString('description') || '').trim()
-      if (descr) block += ': ' + descr
-      const pres = String(p.getString('presentation') || '').trim()
-      if (pres) block += '. Apresentação: ' + pres
-      if (offerLines.length) block += '\n' + offerLines.join('\n')
-      catalog += block + '\n'
-    }
-    console.log(
-      '[ai] catalogo: empresa=' +
-        companyId +
-        ' produtos=' +
-        prods.length +
-        ' ofertas=' +
-        catalogCount,
-    )
-  } catch (catErr) {
-    catalog = ''
-    catalogCount = 0
-    console.error('[ai] falha montando catalogo (a IA será instruída a avisar):', String(catErr))
-  }
-  if (catalog) {
-    persona +=
-      '\n\nCATÁLOGO ATUAL — use APENAS os produtos e ofertas abaixo, com estes preços e links. NUNCA invente produto, preço ou link fora desta lista. Se o que o cliente procura não estiver aqui, diga que não há (ou que não tem certeza) e ofereça o que existe:\n' +
-      catalog
-  } else {
-    persona +=
-      '\n\nCATÁLOGO: a consulta ao catálogo de produtos não retornou itens ativos agora. NUNCA invente produto, preço ou link: se perguntarem sobre produtos, informe com clareza que não há produtos disponíveis no momento e ofereça encaminhar a um atendente humano.'
-  }
+  const catalogContext = require(__hooks + '/lib/catalog_context.js')
+  persona += '\n\n' + catalogContext.build($app, companyId)
 
   // Persona longa: a persona vai COMPLETA no message da conversa nova (nada é
   // cortado; o banco jamais é truncado). 'sentSystem' e 'systemTruncated' são
