@@ -476,13 +476,9 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             // Primeira mensagem da conversa do agente leva persona + catálogo
             // + a mensagem do cliente; as seguintes vão sozinhas. No retry
             // (id vencido) a conversa é nova e a persona vai de novo.
-            const msgThisTry =
-              t === 0 && tryIds[t]
-                ? msgBody
-                : 'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
-                  persona +
-                  '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
-                  msgBody
+            // Compartilha a política do chat e atualiza persona/catálogo em cada turno.
+            const care = require(__hooks + '/lib/customer_care.js')
+            const msgThisTry = care.buildMessage(persona, msgBody)
             result = $ai.agent('ma-vendedor-hest').chat({
               user_id: serviceUserId,
               conversation_id: convId,

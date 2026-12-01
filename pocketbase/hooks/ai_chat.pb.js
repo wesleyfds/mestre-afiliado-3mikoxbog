@@ -366,15 +366,12 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   let answer = ''
   let conversationId = ''
   let lastError = ''
-  const isFreshConversation = !String(body.conversationId || '').trim()
   // Monta o payload da primeira mensagem (persona + catálogo + mensagem); o
   // retry sem id (conversa vencida) reusa a mesma função.
-  const messageForAgentFresh = () =>
-    'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
-    persona +
-    '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
-    message
-  const messageForAgent = isFreshConversation ? messageForAgentFresh() : message
+  // Mesmo atendimento e contexto atualizado em todos os turnos e canais.
+  const care = require(__hooks + '/lib/customer_care.js')
+  const messageForAgentFresh = () => care.buildMessage(persona, message)
+  const messageForAgent = messageForAgentFresh()
   const wantedConvId = String(body.conversationId || '').trim()
   const tryIds = wantedConvId ? [wantedConvId, ''] : ['']
   for (let t = 0; t < tryIds.length && !answer; t++) {
@@ -871,13 +868,10 @@ routerAdd('POST', '/backend/v1/ai/agent/chat', (e) => {
   let conversationId = ''
   let lastError = ''
   let unavailable = false
-  const isFreshConversation = !String(body.conversationId || '').trim()
-  const messageForAgentFresh = () =>
-    'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
-    persona +
-    '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
-    message
-  const messageForAgent = isFreshConversation ? messageForAgentFresh() : message
+  // Mesmo atendimento e contexto atualizado em todos os turnos e canais.
+  const care = require(__hooks + '/lib/customer_care.js')
+  const messageForAgentFresh = () => care.buildMessage(persona, message)
+  const messageForAgent = messageForAgentFresh()
   const wantedConvId = String(body.conversationId || '').trim()
   const tryIds = wantedConvId ? [wantedConvId, ''] : ['']
   for (let t = 0; t < tryIds.length && !answer; t++) {

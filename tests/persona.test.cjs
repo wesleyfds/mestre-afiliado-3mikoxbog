@@ -13,6 +13,9 @@ const migration = fs.readFileSync(path.join(root, 'pocketbase/migrations/1750000
 // models the documented PocketBase max=0 -> 5000 behavior.
 function harness(max = 200000) {
   const routes = new Map(), db = new Map()
+  const calls = [], products = []
+  const care = { exports: {} }
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'pocketbase/hooks/lib/customer_care.js'), 'utf8'), { exports: care.exports })
   const fields = names.map(name => ({ name, type: 'text', max }))
   fields.getByName = name => fields.find(f => f.name === name)
   const collection = { name: 'ai_agent_configs', fields }
@@ -24,6 +27,7 @@ function harness(max = 200000) {
     getString(k) { return String(this.data[k] ?? '') }
   }
   const app = {
+    findRecordsByFilter: name => name === 'products' ? products : [],
     findCollectionByNameOrId: name => name === collection.name ? collection : { name },
     findFirstRecordByFilter(name, filter, params) {
       const raw = db.get(name + ':' + params.c)
@@ -41,14 +45,20 @@ function harness(max = 200000) {
       db.set(collection.name + ':' + rec.getString('companyId'), JSON.stringify({ id: rec.id, data: rec.data }))
     },
   }
-  const context = { $app: app, Record, console, routerAdd: (method, url, fn) => routes.set(method + ' ' + url, fn) }
+  const agent = {
+    getOrCreateConversation: ({ id }) => ({ id: id || 'isolated-conversation' }),
+    chat: payload => { calls.push(payload); return { content: 'SPY: not a real AI answer', conversation_id: payload.conversation_id } },
+  }
+  const context = { $app: app, Record, console, __hooks: 'hooks',
+    require: modulePath => { assert.equal(modulePath, 'hooks/lib/customer_care.js'); return care.exports },
+    $ai: { agent: () => agent }, routerAdd: (method, url, fn) => routes.set(method + ' ' + url, fn) }
   vm.runInNewContext(source, context)
   return {
-    fields, collection, db,
+    fields, collection, db, calls, products,
     migrate() { vm.runInNewContext(migration, { migrate: up => up(app) }) },
     request(method, url, body = {}, role = 'company_admin', company = 'isolated-a') {
       const auth = role === null ? null : { id: 'isolated-user', get: k => k === 'role' ? role : company, email: () => 'test@example.invalid' }
-      return routes.get(method + ' ' + url)({ auth, requestInfo: () => ({ body }), request: { url: { query: () => ({ get: k => body[k] }) } }, json: (status, data) => ({ status, data }) })
+      return routes.get(method + ' ' + url)({ auth, requestInfo: () => ({ body }), request: { method, url: { path: url, query: () => ({ get: k => body[k] }) } }, json: (status, data) => ({ status, data }) })
     },
   }
 }
@@ -99,4 +109,33 @@ test('schema and migration agree, migration is idempotent and preserves larger c
   assert.equal(h.fields[0].max, 300000)
   assert.equal(h.fields[1].max, 200000)
   assert.equal(h.db.size, 0)
+})
+for (const url of ['/backend/v1/ai/test-chat', '/backend/v1/ai/agent/chat']) {
+  test(url + ': shared care policy and fresh context delivered on new AND existing conversations', () => {
+    const h = harness()
+    h.request('POST', '/backend/v1/ai/agent/persona', persona)
+    let name = 'Produto isolado A'
+    h.products.push({ id: 'product-test', getString: key => key === 'name' ? name : '' })
+    assert.equal(h.request('POST', url, { message: 'Olá' }).status, 200)
+    assert.ok(h.calls[0].message.includes('ATENDIMENTO NATURAL'))
+    assert.ok(h.calls[0].message.includes(long))
+    assert.ok(h.calls[0].message.includes('Produto isolado A'))
+    name = 'Produto isolado B'
+    h.request('POST', '/backend/v1/ai/agent/persona', { ...persona, tone: 'TOM ATUALIZADO' })
+    assert.equal(h.request('POST', url, { message: 'quais produtos temos?', conversationId: 'isolated-conversation' }).status, 200)
+    assert.equal(h.calls[1].conversation_id, 'isolated-conversation')
+    assert.ok(h.calls[1].message.includes('TOM ATUALIZADO'))
+    assert.ok(h.calls[1].message.includes('Produto isolado B'))
+    assert.ok(!h.calls[1].message.includes('Produto isolado A'))
+    assert.ok(h.calls[1].message.includes('Não acrescente preços, descontos, planos, kits ou links.'))
+  })
+}
+test('WhatsApp dispatch uses the same policy module without changing signature validation or transport', () => {
+  const source = fs.readFileSync(path.join(root, 'pocketbase/hooks/whatsapp_webhook.pb.js'), 'utf8')
+  const routes = new Map()
+  vm.runInNewContext(source, { routerAdd: (method, url, callback) => routes.set(method + ' ' + url, callback) })
+  const callback = routes.get('POST /backend/v1/whatsapp/webhook/{companyId}').toString()
+  assert.ok(callback.includes("require(__hooks + '/lib/customer_care.js')"))
+  assert.ok(callback.includes('care.buildMessage(persona, msgBody)'))
+  // Wiring test only: does not execute webhook, Meta transport, or native AI.
 })
