@@ -1,0 +1,20 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const vm = require('node:vm')
+const path = require('node:path')
+const { stripTypeScriptTypes } = require('node:module')
+const source = fs.readFileSync(path.join(__dirname, '../src/services/products.ts'), 'utf8')
+const functionSource = stripTypeScriptTypes(source.slice(source.indexOf('export const productMediaUrl =')).replace('export const', 'var'))
+test('media URL delegates collection, record, filename and thumbnail to PocketBase SDK', () => {
+  const calls = []
+  const context = { pb: { files: { getURL(...args) { calls.push(args); return 'SDK_URL' } } } }
+  vm.runInNewContext(functionSource, context)
+  assert.equal(context.productMediaUrl({ id: 'product123' }, 'foto teste.png', '300x300'), 'SDK_URL')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])), [{ id: 'product123', collectionName: 'products' }, 'foto teste.png', { thumb: '300x300' }])
+  context.productMediaUrl({ id: 'product123' }, 'foto.png')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[1][2])), {})
+  assert.equal(context.productMediaUrl({ id: 'product123' }, ''), '')
+  assert.equal(context.productMediaUrl({ id: '' }, 'foto.png'), '')
+  assert.equal(calls.length, 2)
+})
