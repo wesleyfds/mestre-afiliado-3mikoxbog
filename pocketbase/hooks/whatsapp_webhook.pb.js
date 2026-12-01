@@ -252,7 +252,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         // checagem usa findRecordsByFilter, que devolve [] sem lançar.
         let dup = 0
         try {
-          const dups = $app.findRecordsByFilter('wa_messages', 'waMessageId = {:id}', '-', 1, 0, {
+          const dups = $app.findRecordsByFilter('wa_messages', 'waMessageId = {:id}', '', 1, 0, {
             id: msgId,
           })
           dup = Array.isArray(dups) ? dups.length : 0
@@ -449,8 +449,15 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         // publicação recria as conversas do agente) NUNCA derruba o
         // atendimento: repetimos SEM id para criar conversa nova e persistimos
         // o id novo na conversa do WhatsApp.
+        //
+        // PROVA da corrida g7 (2026-12-01): getOrCreateConversation com id
+        // sintético 'wa_'+conv.id devolve uma conversa que o chat() NÃO
+        // encontra ("conversation not found") e o atendimento ficava sem
+        // resposta. O caminho que FUNCIONA (provas P2/P3 da g7 na rota
+        // /ai/agent/chat) é criar com id: null e persistir o conversation_id
+        // REAL devolvido pelo chat como agentConversationId.
         const storedConvId = String(conv.get('agentConversationId') || '').trim()
-        const tryIds = storedConvId ? [storedConvId, ''] : ['']
+        const tryIds = storedConvId ? [storedConvId, ''] : ['', '']
         let answer = ''
         let conversationId = ''
         for (let t = 0; t < tryIds.length && !answer; t++) {
@@ -460,16 +467,11 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             if (tryIds[t]) {
               convId = tryIds[t]
             } else {
-              // getOrCreateConversation é o método que EXISTE nesta instância
-              // (createConversation deu TypeError na g6) e é idempotente: com o
-              // mesmo id devolve a MESMA conversa (não cria duplicada).
               const created = $ai.agent('ma-vendedor-hest').getOrCreateConversation({
                 user_id: serviceUserId,
-                id: 'wa_' + conv.id,
+                id: null,
               })
               convId = String((created && created.id) || '')
-              conv.set('agentConversationId', convId)
-              $app.save(conv)
             }
             // Primeira mensagem da conversa do agente leva persona + catálogo
             // + a mensagem do cliente; as seguintes vão sozinhas. No retry
@@ -497,8 +499,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
               )
               // limpa o id vencido: a próxima tentativa cria conversa nova
               // e leva a persona de novo no message.
-              conv.set('agentConversationId', '')
-              $app.save(conv)
+              if (String(conv.get('agentConversationId') || '') !== '') {
+                conv.set('agentConversationId', '')
+                $app.save(conv)
+              }
               continue
             }
             // Falha controlada: sem resposta simulada, só log e segue (a Meta
@@ -508,6 +512,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
           }
         }
         if (!answer) continue
+
+        // Persiste o id REAL da conversa do agente (não sintético) — a próxima
+        // mensagem do mesmo contato reusa a conversa e mantém o contexto.
+        if (conversationId && conversationId !== String(conv.get('agentConversationId') || '')) {
+          conv.set('agentConversationId', conversationId)
+          $app.save(conv)
+        }
 
         // Envia pela Graph API e registra a mensagem outbound
         let sent = false

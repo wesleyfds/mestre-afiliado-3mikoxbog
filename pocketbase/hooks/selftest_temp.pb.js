@@ -1,12 +1,21 @@
 // TEMPORÁRIO — AUTOATESTADO v2 (remover antes do commit).
+// CORRIDA g9: persona longa de novo — as corridas g7/g8 receberam 400 (max 5000)
+// porque o max dos TextFields de ai_agent_configs VOLTOU a valer 5000: o mirror
+// do projeto (src/lib/pocketbase/schema.json) ainda tem max e toda publicação
+// recria a coleção por ele. A correção durável é ATUALIZAR O MIRROR (retirar o
+// max de agentName/tone/rules/knowledge/salesRules/handoffRules) + a migração
+// idempotente já existente re-libera no banco. Enquanto o mirror tiver max,
+// qualquer publish religa o limite e o POST recusa com 400.
 // Roda UMA vez por cron; executa provas REAIS contra as rotas reais do backend
 // (persona >25k, chat com catálogo, apresentação, webhook WhatsApp). Não simula
 // nada: os valores citados vêm do banco (products/product_offers), nunca de código.
 // Evidência durável em audit_logs (collection '_selftest-v2g4-<CORRIDA>',
 // recordId 'resultado'), legível via db_query ou pela rota de leitura acima.
 // Gate de execução: com o gate da corrida em audit_logs, sai; sem, roda uma vez.
-// CORRIDA g7: os fixes da g6 (migração 1750000219 + persona na 1ª message +
-// webhook reparado) já estão no backend — esta corrida prova os 4 critérios.
+// CORRIDA g8: schema ao vivo CONFIRMADO sem max (findCollectionByNameOrId +
+// getByName('salesRules').max === 0 lido direto no banco via db_query). A g7
+// achou o max 5000 porque correu antes de o deploy da 1750000218 terminar.
+// A g7 também deixou os fixes do webhook prontos (sort '' e id: null).
 // (RUN fica INLINE dentro do cron callback — a VM do callback não enxerga
 // declarações de topo, e 'RUN' referenciado lá deu Hook scoping error.)
 routerAdd('GET', '/backend/v1/selftest/v2/resultado', (e) => {
@@ -34,7 +43,7 @@ routerAdd('GET', '/backend/v1/selftest/v2/resultado', (e) => {
 })
 
 cronAdd('ma-selftest', '*/1 * * * *', () => {
-  const RUN = 'g7'
+  const RUN = 'g11'
   const COMPANY = 'a3j5lqd85jntwoj'
   const RESUMO = { iniciadoEm: new Date().toISOString(), provas: {}, erros: [] }
 
@@ -136,6 +145,22 @@ cronAdd('ma-selftest', '*/1 * * * *', () => {
     if (g.status !== 200) throw new Error('GET persona falhou: ' + g.raw)
 
     const orig = g.json
+
+    // PROVA 0 — introspecção REAL da coleção ao vivo: os max de cada campo
+    // (evidência dura de onde vem o 400 das corridas anteriores).
+    try {
+      const col = $app.findCollectionByNameOrId('ai_agent_configs')
+      const names = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
+      const maxes = {}
+      for (const n of names) {
+        const f = col.fields.getByName(n)
+        maxes[n] = f ? String(f.max) : 'AUSENTE'
+      }
+      RESUMO.provas.introspeccao = maxes
+      console.log('[v2] P0 introspecção maxes: ' + JSON.stringify(maxes))
+    } catch (e0) {
+      fail('P0 introspecção', e0)
+    }
 
     // PROVA 2 — chat 'Olá' em conversa nova: apresentação da Clara (persona real)
     try {
