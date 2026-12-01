@@ -5,6 +5,10 @@
 // Evidência durável em audit_logs (collection '_selftest-v2g4-<CORRIDA>',
 // recordId 'resultado'), legível via db_query ou pela rota de leitura acima.
 // Gate de execução: com o gate da corrida em audit_logs, sai; sem, roda uma vez.
+// CORRIDA g7: os fixes da g6 (migração 1750000219 + persona na 1ª message +
+// webhook reparado) já estão no backend — esta corrida prova os 4 critérios.
+// (RUN fica INLINE dentro do cron callback — a VM do callback não enxerga
+// declarações de topo, e 'RUN' referenciado lá deu Hook scoping error.)
 routerAdd('GET', '/backend/v1/selftest/v2/resultado', (e) => {
   try {
     const recs = $app.findRecordsByFilter(
@@ -29,14 +33,14 @@ routerAdd('GET', '/backend/v1/selftest/v2/resultado', (e) => {
   }
 })
 
-cronAdd('ma-selftest', '* * * * *', () => {
+cronAdd('ma-selftest', '*/1 * * * *', () => {
+  const RUN = 'g7'
   const COMPANY = 'a3j5lqd85jntwoj'
   const RESUMO = { iniciadoEm: new Date().toISOString(), provas: {}, erros: [] }
 
   // Gate durável (audit_logs aceita collection text qualquer, action=create).
   // A coleção fica marcada como '_selftest-v2g4-<CORRIDA>' — troque CORRIDA para
   // re-executar (cada corrida grava gate + resultado com o novo sufixo).
-  const RUN = 'g6'
   let already = null
   try {
     already = $app.findFirstRecordByFilter(

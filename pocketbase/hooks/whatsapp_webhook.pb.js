@@ -247,10 +247,15 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         if (!msg || !msg.id) continue
         const msgId = String(msg.id)
 
-        // Idempotência 2 (por mensagem): ignora se já processamos este id
+        // Idempotência 2 (por mensagem): ignora se já processamos este id.
+        // $app.count NÃO existe nesta instância (TypeError medido na g6) — a
+        // checagem usa findRecordsByFilter, que devolve [] sem lançar.
         let dup = 0
         try {
-          dup = $app.count('wa_messages', 'waMessageId = {:id}', { id: msgId })
+          const dups = $app.findRecordsByFilter('wa_messages', 'waMessageId = {:id}', '-', 1, 0, {
+            id: msgId,
+          })
+          dup = Array.isArray(dups) ? dups.length : 0
         } catch (err) {
           console.error('[whatsapp] falha na checagem de duplicidade:', String(err))
         }
@@ -455,7 +460,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             if (tryIds[t]) {
               convId = tryIds[t]
             } else {
-              const created = $ai.agent('ma-vendedor-hest').createConversation({
+              // getOrCreateConversation é o método que EXISTE nesta instância
+              // (createConversation deu TypeError na g6) e é idempotente: com o
+              // mesmo id devolve a MESMA conversa (não cria duplicada).
+              const created = $ai.agent('ma-vendedor-hest').getOrCreateConversation({
                 user_id: serviceUserId,
                 id: 'wa_' + conv.id,
               })
