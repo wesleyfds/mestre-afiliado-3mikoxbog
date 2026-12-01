@@ -513,14 +513,20 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
 
   // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
-  // Sem validação de limite de caracteres: os campos de texto da persona
-  // aceitam QUALQUER comprimento (o banco também não tem limite — migração
-  // 1750000209 removeu o max dos TextFields).
-  const salesRules = String(body.salesRules || body.rules || '')
+  // Limite explícito de 200.000 caracteres por campo (migração 1750000220).
+  const rawBody = (e.requestInfo() && e.requestInfo().body) || {}
+  const salesRules = String(Object.prototype.hasOwnProperty.call(rawBody, 'salesRules')
+    ? rawBody.salesRules ?? '' : body.rules || '')
   const handoffRules = String(body.handoffRules || '')
   const agentName = String(body.agentName || '')
   const tone = String(body.tone || '')
   const knowledge = String(body.knowledge || '')
+  const fields = { agentName, tone, salesRules, handoffRules, knowledge }
+  for (const name of Object.keys(fields)) {
+    if (Array.from(fields[name]).length > 200000) {
+      return e.json(400, { error: 'O campo ' + name + ' excede 200.000 caracteres.' })
+    }
+  }
 
   let rec
   try {
@@ -540,104 +546,9 @@ routerAdd('POST', '/backend/v1/ai/persona', (e) => {
   // sem mesclagem) para compatibilidade com leituras antigas.
   rec.set('rules', salesRules)
   rec.set('knowledge', knowledge)
-  let maxCured = false
-  try {
-    // Cura PRE-FLIGHT: se a publicação do projeto recriou a coleção com o max
-    // 5000 padrão do PocketBase (erro conhecido — migrações 1750000209/216/218
-    // não sobrevivem ao publish), zera o limite ANTES de salvar. A checagem
-    // posterior não precisa do texto do erro: se a coleção está boa, salva.
-    try {
-      const colPre = $app.findCollectionByNameOrId('ai_agent_configs')
-      const freeTextPre = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
-      let changedPre = false
-      for (const name of freeTextPre) {
-        const f = colPre.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0) {
-          f.max = 0
-          changedPre = true
-        }
-      }
-      if (changedPre) {
-        $app.save(colPre)
-        maxCured = true
-        console.warn(
-          '[ai/persona] cura pre-flight: max 5000 religado pelo publish — zerado ao vivo',
-        )
-        // Coleção alterada: o rec antigo carrega validadores defasados — reler.
-        rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
-        rec.set('agentName', agentName)
-        rec.set('tone', tone)
-        rec.set('salesRules', salesRules)
-        rec.set('handoffRules', handoffRules)
-        rec.set('rules', salesRules)
-        rec.set('knowledge', knowledge)
-      }
-    } catch (_) {}
-    $app.save(rec)
-  } catch (saveErr) {
-    // Fallback: cura PÓS-erro (sem depender do texto do erro) + retry com
-    // registro relido do banco — o banco nunca deve recusar a persona.
-    let cured = []
-    let cureNote = ''
-    try {
-      const colCure = $app.findCollectionByNameOrId('ai_agent_configs')
-      const freeText = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
-      let changed = false
-      for (const name of freeText) {
-        const field = colCure.fields.getByName(name)
-        if (field && field.max !== undefined && field.max !== null && field.max !== 0) {
-          cured.push(name + '=' + String(field.max))
-          field.max = 0
-          changed = true
-        }
-      }
-      if (changed) {
-        $app.save(colCure)
-        maxCured = true
-      }
-      const colCheck = $app.findCollectionByNameOrId('ai_agent_configs')
-      const still = []
-      for (const name of freeText) {
-        const f = colCheck.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0)
-          still.push(name + '=' + String(f.max))
-      }
-      if (still.length) cureNote = ' max AINDA ativo apos cura: ' + still.join(',')
-    } catch (colErr) {
-      cureNote = ' cura da colecao falhou: ' + String(colErr)
-    }
-    console.warn('[ai/persona] cura pos-erro: alterados=[' + cured.join(',') + ']' + cureNote)
-    let rec2 = null
-    try {
-      rec2 = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
-    } catch (_) {
-      rec2 = null
-    }
-    if (!rec2) {
-      rec2 = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
-      rec2.set('companyId', companyId)
-    }
-    rec2.set('agentName', agentName)
-    rec2.set('tone', tone)
-    rec2.set('salesRules', salesRules)
-    rec2.set('handoffRules', handoffRules)
-    rec2.set('rules', salesRules)
-    rec2.set('knowledge', knowledge)
-    $app.save(rec2)
-  }
-  if (maxCured) {
-    try {
-      const auditCure = new Record($app.findCollectionByNameOrId('audit_logs'))
-      auditCure.set('collection', 'ai_agent_configs')
-      auditCure.set('recordId', 'self-heal-max-5000')
-      auditCure.set('action', 'update')
-      auditCure.set('companyId', companyId)
-      auditCure.set('actorId', auth.id)
-      auditCure.set('actorEmail', auth.email())
-      auditCure.set('details', { operation: 'ai_persona_max_cured' })
-      $app.save(auditCure)
-    } catch (_) {}
-  }
+  // Limites são configurados pelo schema e pela migração 1750000220.
+  // max=0 NÃO remove o limite: PocketBase aplica 5000 nesse caso.
+  $app.save(rec)
 
   // PROVA REAL de persistência: reler do BANCO (não do objeto em memória) —
   // o 200 sozinho nunca é aceito como confirmação de salvamento.
@@ -716,14 +627,20 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para salvar a persona.' })
 
   // Cada campo no SEU campo — nada é mesclado (causa da duplicação antiga).
-  // Sem validação de limite de caracteres: os campos de texto da persona
-  // aceitam QUALQUER comprimento (o banco também não tem limite — migração
-  // 1750000209 removeu o max dos TextFields).
-  const salesRules = String(body.salesRules || body.rules || '')
+  // Limite explícito de 200.000 caracteres por campo (migração 1750000220).
+  const rawBody = (e.requestInfo() && e.requestInfo().body) || {}
+  const salesRules = String(Object.prototype.hasOwnProperty.call(rawBody, 'salesRules')
+    ? rawBody.salesRules ?? '' : body.rules || '')
   const handoffRules = String(body.handoffRules || '')
   const agentName = String(body.agentName || '')
   const tone = String(body.tone || '')
   const knowledge = String(body.knowledge || '')
+  const fields = { agentName, tone, salesRules, handoffRules, knowledge }
+  for (const name of Object.keys(fields)) {
+    if (Array.from(fields[name]).length > 200000) {
+      return e.json(400, { error: 'O campo ' + name + ' excede 200.000 caracteres.' })
+    }
+  }
 
   let rec
   try {
@@ -743,98 +660,9 @@ routerAdd('POST', '/backend/v1/ai/agent/persona', (e) => {
   // sem mesclagem) para compatibilidade com leituras antigas.
   rec.set('rules', salesRules)
   rec.set('knowledge', knowledge)
-  let maxCured = false
-  try {
-    // Cura PRE-FLIGHT: idêntica à rota /ai/persona (a publicação do projeto
-    // religa o max 5000 dos TextFields; ver bloco equivalente acima).
-    try {
-      const colPre = $app.findCollectionByNameOrId('ai_agent_configs')
-      const freeTextPre = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
-      let changedPre = false
-      for (const name of freeTextPre) {
-        const f = colPre.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0) {
-          f.max = 0
-          changedPre = true
-        }
-      }
-      if (changedPre) {
-        $app.save(colPre)
-        maxCured = true
-        console.warn('[ai/agent/persona] cura pre-flight: max 5000 zerado ao vivo')
-        rec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
-        rec.set('agentName', agentName)
-        rec.set('tone', tone)
-        rec.set('salesRules', salesRules)
-        rec.set('handoffRules', handoffRules)
-        rec.set('rules', salesRules)
-        rec.set('knowledge', knowledge)
-      }
-    } catch (_) {}
-    $app.save(rec)
-  } catch (saveErr) {
-    // Fallback: cura PÓS-erro + retry com registro relido do banco.
-    let cured = []
-    let cureNote = ''
-    try {
-      const colCure = $app.findCollectionByNameOrId('ai_agent_configs')
-      const freeText = ['agentName', 'tone', 'rules', 'knowledge', 'salesRules', 'handoffRules']
-      let changed = false
-      for (const name of freeText) {
-        const field = colCure.fields.getByName(name)
-        if (field && field.max !== undefined && field.max !== null && field.max !== 0) {
-          cured.push(name + '=' + String(field.max))
-          field.max = 0
-          changed = true
-        }
-      }
-      if (changed) {
-        $app.save(colCure)
-        maxCured = true
-      }
-      const colCheck = $app.findCollectionByNameOrId('ai_agent_configs')
-      const still = []
-      for (const name of freeText) {
-        const f = colCheck.fields.getByName(name)
-        if (f && f.max !== undefined && f.max !== null && f.max !== 0)
-          still.push(name + '=' + String(f.max))
-      }
-      if (still.length) cureNote = ' max AINDA ativo apos cura: ' + still.join(',')
-    } catch (colErr) {
-      cureNote = ' cura da colecao falhou: ' + String(colErr)
-    }
-    console.warn('[ai/agent/persona] cura pos-erro: alterados=[' + cured.join(',') + ']' + cureNote)
-    let rec2 = null
-    try {
-      rec2 = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', { c: companyId })
-    } catch (_) {
-      rec2 = null
-    }
-    if (!rec2) {
-      rec2 = new Record($app.findCollectionByNameOrId('ai_agent_configs'))
-      rec2.set('companyId', companyId)
-    }
-    rec2.set('agentName', agentName)
-    rec2.set('tone', tone)
-    rec2.set('salesRules', salesRules)
-    rec2.set('handoffRules', handoffRules)
-    rec2.set('rules', salesRules)
-    rec2.set('knowledge', knowledge)
-    $app.save(rec2)
-  }
-  if (maxCured) {
-    try {
-      const auditCure = new Record($app.findCollectionByNameOrId('audit_logs'))
-      auditCure.set('collection', 'ai_agent_configs')
-      auditCure.set('recordId', 'self-heal-max-5000')
-      auditCure.set('action', 'update')
-      auditCure.set('companyId', companyId)
-      auditCure.set('actorId', auth.id)
-      auditCure.set('actorEmail', auth.email())
-      auditCure.set('details', { operation: 'ai_persona_max_cured' })
-      $app.save(auditCure)
-    } catch (_) {}
-  }
+  // Limites são configurados pelo schema e pela migração 1750000220.
+  // max=0 NÃO remove o limite: PocketBase aplica 5000 nesse caso.
+  $app.save(rec)
 
   // PROVA REAL de persistência: reler do BANCO (não do objeto em memória) —
   // o 200 sozinho nunca é aceito como confirmação de salvamento.
