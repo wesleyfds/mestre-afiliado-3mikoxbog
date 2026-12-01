@@ -250,8 +250,10 @@ export const deleteOffer = async (id: string): Promise<void> => {
 
 /** URL pública de uma mídia do produto (fotos/vídeos servidos pelo PocketBase). */
 export const productMediaUrl = (product: Product, filename: string, thumb?: string): string => {
-  if (!filename) return ''
-  const base = pb.buildUrl('') // base do backend, sem path extra
-  const suffix = thumb ? `_thumb_${thumb}` : ''
-  return `${base}/api/files/${product.id}/${encodeURIComponent(filename)}${suffix}`
+  if (!filename || !product.id) return ''
+  return pb.files.getURL(
+    { id: product.id, collectionName: 'products' },
+    filename,
+    thumb ? { thumb } : {},
+  )
 }

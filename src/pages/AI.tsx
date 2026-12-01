@@ -21,9 +21,7 @@ interface AgentPersona {
   knowledge: string
 }
 
-// Comprimento máximo do nome da atendente (única validação de tamanho que
-// permanece — os campos de texto da persona NÃO têm mais limite de
-// caracteres, nem no frontend nem no backend).
+// Nome curto para apresentação; textos da persona aceitam até 200.000 caracteres.
 export const PERSONA_NAME_MAX = 120
 export const PERSONA_FIELDS = [
   'agentName',
@@ -180,8 +178,11 @@ export const AIPage: React.FC = () => {
 
   const handleSavePersona = async () => {
     if (!persona) return
-    // Sem validação de limite de caracteres: os campos de texto da persona
-    // aceitam qualquer comprimento (frontend e banco sem limite).
+    const oversized = PERSONA_FIELD_KEYS.filter((k) => Array.from(persona[k]).length > 200000)
+    if (oversized.length) {
+      toast.error('Cada campo aceita até 200.000 caracteres. Revise: ' + oversized.map((k) => FIELD_LABELS[k]).join(', '))
+      return
+    }
     setSavingPersona(true)
     try {
       await pb.send('/backend/v1/ai/agent/persona', {
@@ -202,7 +203,7 @@ export const AIPage: React.FC = () => {
             mismatches.map((k) => FIELD_LABELS[k]).join(', ') +
             '. Tente salvar novamente.',
         )
-        setPersona({ ...emptyPersona, ...(reloaded || {}) })
+        // Preserva o texto digitado e o rascunho se a releitura divergir.
         return
       }
       setPersona({ ...emptyPersona, ...(reloaded || {}) })
@@ -457,6 +458,7 @@ export const AIPage: React.FC = () => {
                     onChange={(e) => handlePersonaChange('knowledge', e.target.value)}
                   />
                 </div>
+                <p className="text-xs text-muted-foreground">Até 200.000 caracteres por campo de texto. O salvamento é confirmado por releitura.</p>
                 <Button
                   onClick={handleSavePersona}
                   disabled={savingPersona}
