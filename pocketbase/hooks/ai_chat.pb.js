@@ -356,14 +356,25 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   let sentSystem = persona
   let systemTruncated = false
 
-  // Padrão oficial do skip-agents: user_id REAL (o usuário logado) e
-  // conversation_id da conversa nativa. Um id vencido do frontend
-  // ("conversation not found" — a publicação do projeto recria as conversas
-  // do agente) NUNCA vira erro ao usuário: repetimos SEM id para criar
-  // conversa nova, mantendo o contexto enquanto o id ainda é válido.
+  // Persona por empresa: o runtime nativo NÃO honra o parâmetro 'system' por
+  // chamada (prova da corrida g4, 2026-12-01 — respondeu genérico com a persona
+  // ignorada). O contrato documentado é o systemPrompt FIXO do agente; a
+  // persona da empresa, POR EMPRESA, vai então no PRIMEIRO message da conversa
+  // (o runtime honra o message e persiste o histórico). Em conversa nova o
+  // payload da primeira mensagem é persona + catálogo + a mensagem do usuário;
+  // em conversa existente é só a mensagem (a persona já está no histórico).
   let answer = ''
   let conversationId = ''
   let lastError = ''
+  const isFreshConversation = !String(body.conversationId || '').trim()
+  // Monta o payload da primeira mensagem (persona + catálogo + mensagem); o
+  // retry sem id (conversa vencida) reusa a mesma função.
+  const messageForAgentFresh = () =>
+    'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
+    persona +
+    '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
+    message
+  const messageForAgent = isFreshConversation ? messageForAgentFresh() : message
   const wantedConvId = String(body.conversationId || '').trim()
   const tryIds = wantedConvId ? [wantedConvId, ''] : ['']
   for (let t = 0; t < tryIds.length && !answer; t++) {
@@ -375,41 +386,15 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
         id: tryIds[t] || null,
       })
       convId = String((conv && conv.id) || '')
-      try {
-        result = $ai.agent('ma-vendedor-hest').chat({
-          user_id: auth.id,
-          conversation_id: convId,
-          message: message,
-          system: sentSystem || undefined,
-        })
-      } catch (chatErr) {
-        const chatErrStr = String(chatErr)
-        if (
-          !systemTruncated &&
-          persona.length > 5000 &&
-          (chatErrStr.indexOf('character') !== -1 || chatErrStr.indexOf('5000') !== -1)
-        ) {
-          // FALLBACK de truncamento: persona sem a base de conhecimento,
-          // cortada a 5000 — a tela /ia mostra o aviso (o banco fica íntegro).
-          const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
-          sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
-          if (sentSystem.length > 5000) sentSystem = sentSystem.slice(0, 5000)
-          systemTruncated = true
-          console.warn(
-            '[ai] system completo recusado por limite — repetindo truncado (' +
-              sentSystem.length +
-              ' chars)',
-          )
-          result = $ai.agent('ma-vendedor-hest').chat({
-            user_id: auth.id,
-            conversation_id: convId,
-            message: message,
-            system: sentSystem || undefined,
-          })
-        } else {
-          throw chatErr
-        }
-      }
+      // id vencido do frontend ("conversation not found") cai no catch de baixo
+      // e repete SEM id — nesse retry a conversa é NOVA e a persona precisa ir
+      // de novo no message (messageForAgent cobre o caso de mensagem simples).
+      const msgThisTry = t === 0 ? messageForAgent : messageForAgentFresh()
+      result = $ai.agent('ma-vendedor-hest').chat({
+        user_id: auth.id,
+        conversation_id: convId,
+        message: msgThisTry,
+      })
       answer = String((result && result.content) || '').trim()
       conversationId = String((result && result.conversation_id) || '') || convId
     } catch (err) {

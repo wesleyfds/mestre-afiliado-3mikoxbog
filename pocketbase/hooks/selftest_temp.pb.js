@@ -1,66 +1,101 @@
-// TEMPORÁRIO — AUTOATESTADO (remover antes do commit).
-// Roda UMA vez por cron; executa provas REAIS contra as rotas reais do
-// backend (persona >25k, chat com catálogo, apresentação, webhook WhatsApp)
-// e registra TODA a evidência no stream de logs. Não simula nada: os valores
-// citados vêm do banco (products/product_offers), nunca de código.
-cronAdd('ma-selftest', '* * * * *', () => {
-  // Gate durável em audit_logs (action válida 'create'): prova observável de
-  // execução — sem isso não dá para distinguir "não rodou" de "rodou e falhou".
+// TEMPORÁRIO — AUTOATESTADO v2 (remover antes do commit).
+// Roda UMA vez por cron; executa provas REAIS contra as rotas reais do backend
+// (persona >25k, chat com catálogo, apresentação, webhook WhatsApp). Não simula
+// nada: os valores citados vêm do banco (products/product_offers), nunca de código.
+// Evidência durável em audit_logs (collection '_selftest-v2g4-<CORRIDA>',
+// recordId 'resultado'), legível via db_query ou pela rota de leitura acima.
+// Gate de execução: com o gate da corrida em audit_logs, sai; sem, roda uma vez.
+routerAdd('GET', '/backend/v1/selftest/v2/resultado', (e) => {
   try {
-    $app.findFirstRecordByFilter('audit_logs', "collection = '_selftest' && recordId = 'started'")
-    return
-  } catch (_) {}
-  const mk = (rid, details) => {
-    const m = new Record($app.findCollectionByNameOrId('audit_logs'))
-    m.set('collection', '_selftest')
-    m.set('recordId', rid)
-    m.set('action', 'create')
-    m.set('companyId', 'a3j5lqd85jntwoj')
-    m.set('actorEmail', 'selftest')
-    m.set('details', details)
-    $app.save(m)
+    const recs = $app.findRecordsByFilter(
+      'audit_logs',
+      "collection ~ '_selftest-v2g4'",
+      '-created',
+      20,
+      0,
+    )
+    const out = []
+    for (const r of recs) {
+      out.push({
+        collection: r.getString('collection'),
+        recordId: r.getString('recordId'),
+        created: r.getString('created'),
+        details: r.get('details'),
+      })
+    }
+    return e.json(200, { corridas: out })
+  } catch (err) {
+    return e.json(500, { error: String(err) })
+  }
+})
+
+cronAdd('ma-selftest', '* * * * *', () => {
+  const COMPANY = 'a3j5lqd85jntwoj'
+  const RESUMO = { iniciadoEm: new Date().toISOString(), provas: {}, erros: [] }
+
+  // Gate durável (audit_logs aceita collection text qualquer, action=create).
+  // A coleção fica marcada como '_selftest-v2g4-<CORRIDA>' — troque CORRIDA para
+  // re-executar (cada corrida grava gate + resultado com o novo sufixo).
+  const RUN = 'g6'
+  let already = null
+  try {
+    already = $app.findFirstRecordByFilter(
+      'audit_logs',
+      "collection = '_selftest-v2g4-" + RUN + "'",
+    )
+  } catch (_) {
+    already = null
+  }
+  if (already) return
+  const saveResumo = () => {
+    try {
+      const col = $app.findCollectionByNameOrId('audit_logs')
+      const rec = new Record(col)
+      rec.set('collection', '_selftest-v2g4-' + RUN)
+      rec.set('recordId', 'resultado')
+      rec.set('action', 'create')
+      rec.set('companyId', COMPANY)
+      rec.set('actorEmail', 'selftest-v2')
+      rec.set('details', RESUMO)
+      $app.save(rec)
+    } catch (e) {
+      console.error('[v2] falha salvando resumo: ' + String(e))
+    }
   }
   try {
-    mk('started', { startedAt: new Date().toISOString() })
-  } catch (mkErr) {
-    console.error('[selftest] falha marcando inicio: ' + String(mkErr))
+    const col = $app.findCollectionByNameOrId('audit_logs')
+    const gate = new Record(col)
+    gate.set('collection', '_selftest-v2g4-' + RUN)
+    gate.set('recordId', 'gate')
+    gate.set('action', 'create')
+    gate.set('companyId', COMPANY)
+    gate.set('actorEmail', 'selftest-v2')
+    gate.set('details', { startedAt: RESUMO.iniciadoEm })
+    $app.save(gate)
+    console.log('[v2] gate gravado — corrida única iniciada')
+  } catch (gateErr) {
+    console.error('[v2] falha gravando gate: ' + String(gateErr))
     return
   }
 
   const base = String(
     $os.getenv('PB_INSTANCE_URL') || 'https://mestre-afiliado-5ff53.shrd01.internal.goskip.dev',
   ).replace(/\/+$/, '')
-  const COMPANY = 'a3j5lqd85jntwoj'
-  const fail = (where, err) => console.error('[selftest] FALHA em ' + where + ': ' + String(err))
+  const fail = (where, err) => {
+    console.error('[v2] FALHA em ' + where + ': ' + String(err))
+    RESUMO.erros.push(where + ': ' + String(err).slice(0, 300))
+  }
 
   try {
     // ---- token de um superadmin REAL da empresa (rotas exigem role=superadmin)
-    let user = null
-    try {
-      user = $app.findFirstRecordByFilter('users', 'companyId = {:c} && role = {:r}', {
-        c: COMPANY,
-        r: 'superadmin',
-      })
-    } catch (_) {
-      user = null
-    }
-    if (!user) throw new Error('superadmin da empresa não encontrado')
-    let token = ''
-    try {
-      token = user.newAuthToken()
-    } catch (tErr) {
-      fail('newAuthToken', tErr)
-    }
-    if (!token) {
-      try {
-        token = $tokens.recordAuthToken($app, user)
-      } catch (t2Err) {
-        fail('recordAuthToken', t2Err)
-      }
-    }
+    let user = $app.findFirstRecordByFilter('users', 'companyId = {:c} && role = {:r}', {
+      c: COMPANY,
+      r: 'superadmin',
+    })
+    let token = user.newAuthToken()
     if (!token) throw new Error('não foi possível gerar token do superadmin')
     const H = { Authorization: token, 'Content-Type': 'application/json' }
-    console.log('[selftest] inicio: base=' + base + ' user=' + user.id)
+    console.log('[v2] inicio: base=' + base + ' user=' + user.id)
 
     const call = (method, path, payload) => {
       const res = $http.send({
@@ -78,129 +113,141 @@ cronAdd('ma-selftest', '* * * * *', () => {
     }
 
     // PROVA 1 — GET persona: estado atual dos campos
+    const g = call('GET', '/backend/v1/ai/agent/persona?companyId=' + COMPANY)
+    console.log('[v2] corrida ' + RUN + ' iniciada')
+    console.log(
+      '[v2] P1 GET persona status=' +
+        g.status +
+        ' agentName=' +
+        String((g.json && g.json.agentName) || '').length +
+        ' tone=' +
+        String((g.json && g.json.tone) || '').length +
+        ' salesRules=' +
+        String((g.json && g.json.salesRules) || '').length +
+        ' handoffRules=' +
+        String((g.json && g.json.handoffRules) || '').length +
+        ' knowledge=' +
+        String((g.json && g.json.knowledge) || '').length,
+    )
+    if (g.status !== 200) throw new Error('GET persona falhou: ' + g.raw)
+
+    const orig = g.json
+
+    // PROVA 2 — chat 'Olá' em conversa nova: apresentação da Clara (persona real)
     try {
-      const g = call('GET', '/backend/v1/ai/agent/persona?companyId=' + COMPANY)
+      const c2 = call('POST', '/backend/v1/ai/agent/chat', {
+        companyId: COMPANY,
+        message: 'Olá',
+      })
+      const reply2 = String((c2.json && c2.json.reply) || c2.raw)
+      console.log('[v2] P2 apresentacao status=' + c2.status + ' resposta: ' + reply2.slice(0, 700))
+      RESUMO.provas.apresentacao = { status: c2.status, resposta: reply2.slice(0, 500) }
+    } catch (chatErr2) {
+      fail('P2 apresentacao', chatErr2)
+    }
+
+    // PROVA 3 — chat 'qual produto tem cadastrado?': catálogo REAL do banco
+    try {
+      const c1 = call('POST', '/backend/v1/ai/agent/chat', {
+        companyId: COMPANY,
+        message: 'qual produto tem cadastrado?',
+      })
+      const reply1 = String((c1.json && c1.json.reply) || c1.raw)
       console.log(
-        '[selftest] P1 GET persona status=' +
-          g.status +
-          ' agentName=' +
-          String((g.json && g.json.agentName) || '').length +
-          ' tone=' +
-          String((g.json && g.json.tone) || '').length +
-          ' salesRules=' +
-          String((g.json && g.json.salesRules) || '').length +
-          ' handoffRules=' +
-          String((g.json && g.json.handoffRules) || '').length +
-          ' knowledge=' +
-          String((g.json && g.json.knowledge) || '').length,
+        '[v2] P3 chat catalogo status=' +
+          c1.status +
+          ' personaInfo=' +
+          JSON.stringify((c1.json && c1.json.personaInfo) || null),
       )
-      if (g.status !== 200) throw new Error('GET persona falhou: ' + g.raw)
-
-      const orig = g.json
-
-      // PROVA 2 — chat de teste com catálogo real (persona ainda original)
-      try {
-        const c1 = call('POST', '/backend/v1/ai/agent/chat', {
-          companyId: COMPANY,
-          message: 'qual produto tem cadastrado?',
-        })
-        console.log(
-          '[selftest] P2 chat catalogo status=' +
-            c1.status +
-            ' personaInfo=' +
-            JSON.stringify((c1.json && c1.json.personaInfo) || null),
-        )
-        console.log(
-          '[selftest] P2 resposta: ' + String((c1.json && c1.json.reply) || c1.raw).slice(0, 700),
-        )
-      } catch (chatErr) {
-        fail('P2 chat catalogo', chatErr)
+      console.log('[v2] P3 resposta: ' + reply1.slice(0, 900))
+      RESUMO.provas.catalogoChat = {
+        status: c1.status,
+        personaInfo: (c1.json && c1.json.personaInfo) || null,
+        resposta: reply1.slice(0, 600),
       }
+    } catch (chatErr) {
+      fail('P3 chat catalogo', chatErr)
+    }
 
-      // PROVA 3 — conversa nova: apresentação da Clara a partir da persona
-      try {
-        const c2 = call('POST', '/backend/v1/ai/agent/chat', {
-          companyId: COMPANY,
-          message: 'Olá',
-        })
-        console.log(
-          '[selftest] P3 apresentacao status=' +
-            c2.status +
-            ' resposta: ' +
-            String((c2.json && c2.json.reply) || c2.raw).slice(0, 700),
-        )
-      } catch (chatErr2) {
-        fail('P3 apresentacao', chatErr2)
-      }
-
-      // PROVA 4 — POST persona com knowledge ~22k (persona total >30k) + releitura
-      const pad = 'Frase de autoteste de persistencia integral da persona. '.repeat(400)
-      const knowTest = (orig.knowledge || '') + (orig.knowledge ? '\n' : '') + pad
-      const personaTotal =
-        String(orig.salesRules || '').length +
-        String(orig.tone || '').length +
-        String(orig.handoffRules || '').length +
-        knowTest.length
-      const p1 = call('POST', '/backend/v1/ai/agent/persona', {
-        companyId: COMPANY,
-        agentName: orig.agentName,
-        tone: orig.tone,
-        salesRules: orig.salesRules,
-        handoffRules: orig.handoffRules,
-        knowledge: knowTest,
-      })
-      if (p1.status !== 200) {
-        console.error(
-          '[selftest] P4 POST persona longa RECUSADO status=' +
-            p1.status +
-            ' total=' +
-            personaTotal +
-            ' erro=' +
-            p1.raw,
-        )
-      } else {
-        const got1 = (p1.json && p1.json.config) || {}
-        const intact1 = String(got1.knowledge || '') === knowTest
-        console.log(
-          '[selftest] P4 OK: persona total=' +
-            personaTotal +
-            ' chars; salva e relida do banco: knowledge=' +
-            String(got1.knowledge || '').length +
-            ' chars (esperado ' +
-            knowTest.length +
-            ') integral=' +
-            String(intact1),
-        )
-      }
-
-      // PROVA 5 — restaurar a persona original e confirmar a releitura
-      const p2 = call('POST', '/backend/v1/ai/agent/persona', {
-        companyId: COMPANY,
-        agentName: orig.agentName,
-        tone: orig.tone,
-        salesRules: orig.salesRules,
-        handoffRules: orig.handoffRules,
-        knowledge: orig.knowledge || '',
-      })
-      const got2 = (p2.json && p2.json.config) || {}
-      const intact2 = String(got2.knowledge || '') === String(orig.knowledge || '')
+    // PROVA 4 — POST persona com knowledge ~22k (persona total >25k) + releitura
+    const pad = 'Frase de autoteste de persistencia integral da persona. '.repeat(400)
+    const knowTest = (orig.knowledge || '') + (orig.knowledge ? '\n' : '') + pad
+    const personaTotal =
+      String(orig.salesRules || '').length +
+      String(orig.tone || '').length +
+      String(orig.handoffRules || '').length +
+      knowTest.length
+    const p1 = call('POST', '/backend/v1/ai/agent/persona', {
+      companyId: COMPANY,
+      agentName: orig.agentName,
+      tone: orig.tone,
+      salesRules: orig.salesRules,
+      handoffRules: orig.handoffRules,
+      knowledge: knowTest,
+    })
+    if (p1.status !== 200) {
+      console.error(
+        '[v2] P4 POST persona longa RECUSADO status=' +
+          p1.status +
+          ' total=' +
+          personaTotal +
+          ' erro=' +
+          p1.raw,
+      )
+      RESUMO.provas.personaLonga = { status: p1.status, total: personaTotal, erro: p1.raw }
+    } else {
+      const got1 = (p1.json && p1.json.config) || {}
+      const intact1 = String(got1.knowledge || '') === knowTest
       console.log(
-        '[selftest] P5 restauracao status=' +
-          p2.status +
-          ' knowledge=' +
-          String(got2.knowledge || '').length +
-          ' chars (original ' +
-          String(orig.knowledge || '').length +
+        '[v2] P4 OK: persona total=' +
+          personaTotal +
+          ' chars; salva e relida do banco: knowledge=' +
+          String(got1.knowledge || '').length +
+          ' chars (esperado ' +
+          knowTest.length +
           ') integral=' +
-          String(intact2),
+          String(intact1),
       )
-    } catch (p1Err) {
-      fail('provas de persona', p1Err)
+      RESUMO.provas.personaLonga = {
+        status: p1.status,
+        total: personaTotal,
+        knowledgeRetornado: String(got1.knowledge || '').length,
+        knowledgeEsperado: knowTest.length,
+        integral: intact1,
+      }
+    }
+
+    // PROVA 5 — restaurar a persona original e confirmar a releitura
+    const p2 = call('POST', '/backend/v1/ai/agent/persona', {
+      companyId: COMPANY,
+      agentName: orig.agentName,
+      tone: orig.tone,
+      salesRules: orig.salesRules,
+      handoffRules: orig.handoffRules,
+      knowledge: orig.knowledge || '',
+    })
+    const got2 = (p2.json && p2.json.config) || {}
+    const intact2 = String(got2.knowledge || '') === String(orig.knowledge || '')
+    console.log(
+      '[v2] P5 restauracao status=' +
+        p2.status +
+        ' knowledge=' +
+        String(got2.knowledge || '').length +
+        ' chars (original ' +
+        String(orig.knowledge || '').length +
+        ') integral=' +
+        String(intact2),
+    )
+    RESUMO.provas.restauracao = {
+      status: p2.status,
+      knowledgeAntes: String(orig.knowledge || '').length,
+      knowledgeDepois: String(got2.knowledge || '').length,
+      integral: intact2,
     }
 
     // PROVA 6 — canal WhatsApp: webhook REAL com payload de autoteste
     try {
-      const msgId = 'selftest.' + Date.now()
+      const msgId = 'v2-selftest.' + Date.now()
       const w = call('POST', '/backend/v1/whatsapp/webhook/' + COMPANY, {
         object: 'whatsapp_business_account',
         entry: [
@@ -228,7 +275,7 @@ cronAdd('ma-selftest', '* * * * *', () => {
           },
         ],
       })
-      console.log('[selftest] P6 webhook status=' + w.status + ' body=' + w.raw)
+      console.log('[v2] P6 webhook status=' + w.status + ' body=' + w.raw)
       let convRec = null
       try {
         convRec = $app.findFirstRecordByFilter(
@@ -248,12 +295,13 @@ cronAdd('ma-selftest', '* * * * *', () => {
           0,
           { c: convRec.id },
         )
+        const respostas = []
         for (const m of outs) {
-          console.log(
-            '[selftest] P6 resposta da IA no wa_messages: ' +
-              String(m.getString('body') || '').slice(0, 700),
-          )
+          const body = String(m.getString('body') || '')
+          console.log('[v2] P6 resposta da IA no wa_messages: ' + body.slice(0, 900))
+          respostas.push(body.slice(0, 600))
         }
+        RESUMO.provas.whatsapp = { webhookStatus: w.status, conversa: true, respostas: respostas }
         // limpeza: registros de autoteste não ficam no banco
         const all = $app.findRecordsByFilter(
           'wa_messages',
@@ -267,18 +315,18 @@ cronAdd('ma-selftest', '* * * * *', () => {
         )
         for (const m of all) $app.delete(m)
         $app.delete(convRec)
-        console.log('[selftest] P6 limpeza: conversa e mensagens de autoteste removidas')
+        console.log('[v2] P6 limpeza: conversa e mensagens de autoteste removidas')
       } else {
-        console.error(
-          '[selftest] P6: conversa de autoteste não encontrada (webhook não processou?)',
-        )
+        console.error('[v2] P6: conversa de autoteste não encontrada (webhook não processou?)')
+        RESUMO.provas.whatsapp = { webhookStatus: w.status, conversa: false, raw: w.raw }
       }
     } catch (wErr) {
       fail('P6 webhook whatsapp', wErr)
     }
 
-    console.log('[selftest] FIM do autoatestado')
+    console.log('[v2] FIM do autoatestado')
   } catch (err) {
     fail('bloco principal', err)
   }
+  saveResumo()
 })

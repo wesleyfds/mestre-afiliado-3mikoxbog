@@ -148,7 +148,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
     const seenLog = new Record($app.findCollectionByNameOrId('audit_logs'))
     seenLog.set('collection', '_webhook_events')
     seenLog.set('recordId', companyId)
-    seenLog.set('action', 'webhook_payload')
+    // action é select(create|update|delete) — um valor fora do enum derruba o
+    // save inteiro (400 "Invalid value webhook_payload") e NENHUM payload era
+    // processado. O tipo do evento já fica identificado pela collection fictícia.
+    seenLog.set('action', 'create')
     seenLog.set('companyId', companyId)
     seenLog.set('actorEmail', 'system')
     seenLog.set('details', { dedupeKey: dupKey })
@@ -430,12 +433,11 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
             '\n\nCATÁLOGO: a consulta ao catálogo de produtos não retornou itens ativos agora. NUNCA invente produto, preço ou link: se perguntarem sobre produtos, informe com clareza que não há produtos disponíveis no momento e ofereça encaminhar a um atendente humano.'
         }
 
-        // Persona longa: o probe mediu que o parâmetro 'system' da chamada
-        // $ai.agent().chat() aceita 12.000+ caracteres nesta instância — a
-        // persona vai COMPLETA no system. O corte a 5000 existe só como
-        // FALLBACK (recusa por limite de caracteres): o banco nunca é cortado.
-        let sentSystem = persona
-        let systemTruncated = false
+        // Persona por empresa: o runtime nativo NÃO honra o parâmetro 'system'
+        // por chamada (prova da corrida g4, 2026-12-01). A persona da empresa,
+        // POR EMPRESA, vai no PRIMEIRO message da conversa do agente (o runtime
+        // honra o message e persiste o histórico). Mensagens seguintes vão
+        // sozinhas — a persona já está no histórico da conversa.
 
         // Memória nativa: UMA conversa do agente por conversa de WhatsApp.
         // Um id vencido em agentConversationId ("conversation not found" — a
@@ -461,41 +463,21 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
               conv.set('agentConversationId', convId)
               $app.save(conv)
             }
-            try {
-              result = $ai.agent('ma-vendedor-hest').chat({
-                user_id: serviceUserId,
-                conversation_id: convId,
-                message: msgBody,
-                system: sentSystem || undefined,
-              })
-            } catch (chatErr) {
-              const chatErrStr = String(chatErr)
-              if (
-                !systemTruncated &&
-                persona.length > 5000 &&
-                (chatErrStr.indexOf('character') !== -1 || chatErrStr.indexOf('5000') !== -1)
-              ) {
-                // FALLBACK de truncamento: persona sem a base de conhecimento,
-                // cortada a 5000 (o banco fica íntegro).
-                const knowledgeStart = persona.indexOf('Base de conhecimento dos produtos:\n')
-                sentSystem = knowledgeStart > 0 ? persona.slice(0, knowledgeStart).trim() : persona
-                if (sentSystem.length > 5000) sentSystem = sentSystem.slice(0, 5000)
-                systemTruncated = true
-                console.warn(
-                  '[whatsapp] system completo recusado por limite — repetindo truncado (' +
-                    sentSystem.length +
-                    ' chars)',
-                )
-                result = $ai.agent('ma-vendedor-hest').chat({
-                  user_id: serviceUserId,
-                  conversation_id: convId,
-                  message: msgBody,
-                  system: sentSystem || undefined,
-                })
-              } else {
-                throw chatErr
-              }
-            }
+            // Primeira mensagem da conversa do agente leva persona + catálogo
+            // + a mensagem do cliente; as seguintes vão sozinhas. No retry
+            // (id vencido) a conversa é nova e a persona vai de novo.
+            const msgThisTry =
+              t === 0 && tryIds[t]
+                ? msgBody
+                : 'INSTRUÇÕES DO SISTEMA — persona e catálogo da empresa (sigam à risca, prioridade máxima):\n\n' +
+                  persona +
+                  '\n\n---\n\nMENSAGEM DO CLIENTE: ' +
+                  msgBody
+            result = $ai.agent('ma-vendedor-hest').chat({
+              user_id: serviceUserId,
+              conversation_id: convId,
+              message: msgThisTry,
+            })
             answer = String((result && result.content) || '').trim()
             conversationId = String((result && result.conversation_id) || '') || convId
           } catch (err) {
@@ -505,6 +487,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
                   (tryIds[t] || 'novo') +
                   ') — tentando conversa nova',
               )
+              // limpa o id vencido: a próxima tentativa cria conversa nova
+              // e leva a persona de novo no message.
+              conv.set('agentConversationId', '')
+              $app.save(conv)
               continue
             }
             // Falha controlada: sem resposta simulada, só log e segue (a Meta
