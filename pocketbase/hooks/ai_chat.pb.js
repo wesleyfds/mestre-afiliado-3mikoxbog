@@ -234,117 +234,65 @@ routerAdd('POST', '/backend/v1/ai/test-chat', (e) => {
   if (role === 'superadmin' && body.companyId) companyId = String(body.companyId)
   if (!companyId) return e.json(400, { error: 'Nenhuma empresa ativa para testar o agente.' })
 
-  // Persona salva da empresa (igual à usada pelo webhook). Cada campo no SEU
-  // campo (migração 1750000207) — handoff NÃO é mais mesclado em regras de venda.
+  const base = String(
+    $os.getenv('PB_INSTANCE_URL') || 'https://mestre-afiliado-5ff53.shrd01.internal.goskip.dev',
+  ).replace(/\/+$/, '')
+
+  // PR 6147a1e — persona + catálogo via lib/customer_care.js e lib/catalog_context.js
+  // (loopback): a MESMA montagem usada pelo webhook WhatsApp. Persona da empresa
+  // (cada campo no SEU campo, migração 1750000207) + catálogo REAL do banco
+  // (products/product_offers ativos). Falha de consulta NUNCA é apresentada como
+  // catálogo vazio: o texto da falha manda avisar indisponibilidade temporária.
   let persona = ''
   try {
-    const cfgRec = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
-      c: companyId,
-    })
-    if (cfgRec) {
-      const parts = []
-      const agentName = cfgRec.getString('agentName') || ''
-      const tone = cfgRec.getString('tone') || ''
-      // Fallback ao campo legado "rules" só quando salesRules está vazio
-      // (registros antigos anteriores à migração).
-      let salesRules = cfgRec.getString('salesRules') || ''
-      if (!salesRules.trim()) salesRules = cfgRec.getString('rules') || ''
-      const handoffRules = cfgRec.getString('handoffRules') || ''
-      const knowledge = cfgRec.getString('knowledge') || ''
-      if (agentName)
-        parts.push(
-          'Você atende pelo nome ' +
-            agentName +
-            '. Você NÃO deve se apresentar como atendente/vendedora da HEST — a apresentação deve respeitar as instruções desta persona.',
-        )
-      if (tone) parts.push('Estilo de conversa: ' + tone)
-      if (salesRules) parts.push('Regras de venda: ' + salesRules)
-      if (handoffRules)
-        parts.push(
-          'Regras de transferência para atendimento humano (quando aplicar, transfira a conversa para um atendente humano): ' +
-            handoffRules,
-        )
-      if (knowledge) parts.push('Base de conhecimento dos produtos:\n' + knowledge)
-      persona = parts.join('\n\n')
-    }
-  } catch (err) {
-    console.error('[ai] falha carregando config do agente:', String(err))
-  }
+    const user = $app.findRecordById('users', auth.id)
+    const token = String(user.newAuthToken() || '')
 
-  // CATALOGO REAL (products + product_offers da empresa) injetado no system:
-  // a Clara cita produtos, preços e links do banco — nunca inventa. Sem
-  // catálogo ativo a instrução manda avisar o cliente com clareza.
-  let catalog = ''
-  let catalogCount = 0
-  try {
-    const prods = $app.findRecordsByFilter(
-      'products',
-      "company = {:c} && status = 'active'",
-      'created',
-      50,
-      0,
-      { c: companyId },
-    )
-    for (const p of prods) {
-      const pName = String(p.getString('name') || '')
-      if (!pName) continue
-      let offerLines = []
-      try {
-        const offers = $app.findRecordsByFilter(
-          'product_offers',
-          "company = {:c} && product = {:p} && status = 'active'",
-          'price',
-          20,
-          0,
-          { c: companyId, p: p.id },
-        )
-        for (const o of offers) {
-          catalogCount++
-          const price = o.getFloat('price') || 0
-          const priceStr =
-            'R$ ' +
-            price
-              .toFixed(2)
-              .replace('.', ',')
-              .replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-          let line = '  - ' + String(o.getString('name') || 'oferta') + ': ' + priceStr
-          const inst = String(o.getString('installments') || '').trim()
-          if (inst) line += ' (parcelas: ' + inst.slice(0, 120) + ')'
-          const url = String(o.getString('checkoutUrl') || '').trim()
-          if (url) line += ' — link de compra: ' + url
-          offerLines.push(line)
-        }
-      } catch (offerErr) {
-        console.error('[ai] falha lendo ofertas do produto ' + p.id + ':', String(offerErr))
-      }
-      let block = '- ' + pName
-      const descr = String(p.getString('description') || '').trim()
-      if (descr) block += ': ' + descr
-      const pres = String(p.getString('presentation') || '').trim()
-      if (pres) block += '. Apresentação: ' + pres
-      if (offerLines.length) block += '\n' + offerLines.join('\n')
-      catalog += block + '\n'
+    // (1) persona da empresa — provedor central (cura o max 5000 ao vivo, se preciso)
+    const pRes = $http.send({
+      url: base + '/backend/v1/ai/persona-context?companyId=' + encodeURIComponent(companyId),
+      method: 'GET',
+      headers: { Authorization: token },
+      timeout: 30,
+    })
+    if (pRes.statusCode >= 200 && pRes.statusCode < 300) {
+      const pJson = JSON.parse(String(pRes.raw || '{}'))
+      persona = String(pJson.persona || '')
+    } else {
+      console.error(
+        '[ai] persona-context status=' +
+          pRes.statusCode +
+          ': ' +
+          String(pRes.raw || '').slice(0, 300),
+      )
     }
-    console.log(
-      '[ai] catalogo: empresa=' +
-        companyId +
-        ' produtos=' +
-        prods.length +
-        ' ofertas=' +
-        catalogCount,
+
+    // (2) catálogo real da empresa — somente produtos/ofertas ATIVOS
+    const catRes = $http.send({
+      url:
+        base +
+        '/backend/v1/catalog/' +
+        encodeURIComponent(companyId) +
+        '/context?companyId=' +
+        encodeURIComponent(companyId),
+      method: 'GET',
+      headers: { Authorization: token },
+      timeout: 30,
+    })
+    if (catRes.statusCode >= 200 && catRes.statusCode < 300) {
+      const catJson = JSON.parse(String(catRes.raw || '{}'))
+      persona += '\n\n' + String(catJson.catalogNote || '')
+    } else {
+      persona +=
+        '\n\nCATÁLOGO: a consulta ao catálogo FALHOU temporariamente. NÃO diga que não há produtos: peça desculpas, informe que o catálogo está temporariamente indisponível e ofereça encaminhar a um atendente humano. NUNCA invente produto, preço ou link.'
+    }
+  } catch (ctxErr) {
+    console.error(
+      '[ai] falha montando persona/catalogo (a IA será instruída a avisar):',
+      String(ctxErr),
     )
-  } catch (catErr) {
-    catalog = ''
-    catalogCount = 0
-    console.error('[ai] falha montando catalogo (a IA será instruída a avisar):', String(catErr))
-  }
-  if (catalog) {
     persona +=
-      '\n\nCATÁLOGO ATUAL — use APENAS os produtos e ofertas abaixo, com estes preços e links. NUNCA invente produto, preço ou link fora desta lista. Se o que o cliente procura não estiver aqui, diga que não há (ou que não tem certeza) e ofereça o que existe:\n' +
-      catalog
-  } else {
-    persona +=
-      '\n\nCATÁLOGO: a consulta ao catálogo de produtos não retornou itens ativos agora. NUNCA invente produto, preço ou link: se perguntarem sobre produtos, informe com clareza que não há produtos disponíveis no momento e ofereça encaminhar a um atendente humano.'
+      '\n\nCATÁLOGO: a consulta ao catálogo FALHOU temporariamente. NÃO diga que não há produtos: peça desculpas, informe que o catálogo está temporariamente indisponível e ofereça encaminhar a um atendente humano. NUNCA invente produto, preço ou link.'
   }
 
   // Persona longa: o probe mediu que o parâmetro 'system' da chamada
