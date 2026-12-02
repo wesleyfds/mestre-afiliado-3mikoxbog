@@ -21,6 +21,7 @@ import {
   createOffer,
   createProduct,
   deleteOffer,
+  deleteProduct,
   fetchOffers,
   fetchProducts,
   offerPriceBRL,
@@ -173,6 +174,8 @@ export const ProductsPage: React.FC = () => {
   // exclusões (confirmação)
   const [offerToDelete, setOfferToDelete] = useState<ProductOffer | null>(null)
   const [deletingOffer, setDeletingOffer] = useState(false)
+  const [productToDelete, setProductToDelete] = useState<Product | null>(null)
+  const [deletingProduct, setDeletingProduct] = useState(false)
 
   // toggle de status em voo (por produto)
   const [togglingId, setTogglingId] = useState<string | null>(null)
@@ -447,6 +450,51 @@ export const ProductsPage: React.FC = () => {
     }
   }
 
+  /**
+   * Exclui o produto e suas ofertas. A relação product_offers.product é
+   * obrigatória no banco, então as ofertas precisam sair ANTES do produto —
+   * senão o PocketBase recusa a exclusão. As mídias (arquivos) são removidas
+   * automaticamente pelo PocketBase junto com o registro do produto.
+   */
+  const handleDeleteProduct = async () => {
+    const target = productToDelete
+    if (!target) return
+    setDeletingProduct(true)
+    try {
+      let offers = offersByProduct[target.id] || []
+      if (offers.length === 0) {
+        try {
+          offers = await fetchOffers(activeCompanyId, target.id)
+        } catch {
+          offers = []
+        }
+      }
+      for (const o of offers) {
+        try {
+          await deleteOffer(o.id)
+        } catch (err) {
+          // 404 = oferta já apagada em outro lugar — segue; outros erros abortam
+          if ((err as { status?: number })?.status !== 404) throw err
+        }
+      }
+      await deleteProduct(target.id)
+      setProducts((prev) => (prev || []).filter((x) => x.id !== target.id))
+      setOffersByProduct((prev) => {
+        if (!(target.id in prev)) return prev
+        const next = { ...prev }
+        delete next[target.id]
+        return next
+      })
+      if (selected?.id === target.id) setSelected(null)
+      toast.success(`Produto "${target.name}" excluído com sucesso.`)
+      setProductToDelete(null)
+    } catch (e) {
+      toast.error(toUserMessage(e) || 'Não foi possível excluir o produto. Tente novamente.')
+    } finally {
+      setDeletingProduct(false)
+    }
+  }
+
   const filtered = useMemo(() => {
     const list = products || []
     const q = search.trim().toLowerCase()
@@ -577,17 +625,32 @@ export const ProductsPage: React.FC = () => {
                           {isActive ? 'Ativo' : 'Inativo'}
                         </span>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openEditProduct(p)
-                        }}
-                      >
-                        <Pencil className="h-3.5 w-3.5 mr-1" />
-                        Editar
-                      </Button>
+                      <div className="flex items-center">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openEditProduct(p)
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5 mr-1" />
+                          Editar
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          disabled={deletingProduct}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setProductToDelete(p)
+                          }}
+                          aria-label={`Excluir produto ${p.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
@@ -633,6 +696,15 @@ export const ProductsPage: React.FC = () => {
             <Button variant="outline" onClick={() => openEditProduct(selected)}>
               <Pencil className="h-4 w-4 mr-2" />
               Editar produto
+            </Button>
+            <Button
+              variant="outline"
+              className="text-destructive hover:text-destructive"
+              disabled={deletingProduct}
+              onClick={() => setProductToDelete(selected)}
+            >
+              <Trash2 className="h-4 w-4 mr-2" />
+              Excluir produto
             </Button>
           </div>
         </div>
@@ -1113,6 +1185,40 @@ export const ProductsPage: React.FC = () => {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deletingOffer ? (
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4 mr-2" />
+              )}
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* confirmação de exclusão de produto (lista e detalhe) */}
+      <AlertDialog
+        open={!!productToDelete}
+        onOpenChange={(open) => !open && setProductToDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O produto "{productToDelete?.name}" será removido definitivamente, junto com suas
+              ofertas e mídias. Essa ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingProduct}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault()
+                handleDeleteProduct()
+              }}
+              disabled={deletingProduct}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deletingProduct ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
               ) : (
                 <Trash2 className="h-4 w-4 mr-2" />
