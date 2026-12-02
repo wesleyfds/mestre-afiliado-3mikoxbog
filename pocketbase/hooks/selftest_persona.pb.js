@@ -9,15 +9,35 @@
  * de sistema) para leitura posterior via db_query — list_logs é volátil.
  */
 routerAdd('POST', '/backend/v1/selftest/persona', (e) => {
+  // Rota de PROVA: exige superadmin autenticado (nunca aberta ao público).
+  const authGate = e.auth
+  if (!authGate || (authGate.get('role') || '') !== 'superadmin') {
+    return e.json(403, { error: 'Prova restrita ao superadmin.' })
+  }
+
   const steps = []
   const note = (s, ok, detail) => steps.push({ step: s, ok: ok, detail: String(detail || '') })
 
-  // empresa de teste criada pela migração 1750000222
-  let company
+  // empresa de teste criada pela migração 1750000222; se a limpeza (1750000223)
+  // já rodou, cria UMA temporária de novo (apenas para a prova, apagada ao fim
+  // deste mesmo POST).
+  let company = null
   try {
-    company = $app.findFirstRecordByFilter('companies', "name = 'MA SELFTEST (temp)'")
+    company = $app.findFirstRecordByFilter('companies', "name = 'MA Temp Persona Prova'")
   } catch {
-    return e.json(500, { error: 'empresa de selftest não encontrada (mig 1750000222 ausente)' })
+    company = null
+  }
+  let createdTemp = false
+  if (!company) {
+    company = new Record($app.findCollectionByNameOrId('companies'))
+    company.set('name', 'MA Temp Persona Prova (selftest ' + Date.now() + ')')
+    company.set('planId', 'plan_pro')
+    company.set('status', 'active')
+    company.set('currency', 'BRL')
+    company.set('timezone', 'America/Sao_Paulo')
+    company.set('dateFormat', 'DD/MM/YYYY')
+    $app.save(company)
+    createdTemp = true
   }
 
   // usuário real do banco (exige user_id real no $ai.agent — mesma regra aqui:
@@ -76,6 +96,7 @@ routerAdd('POST', '/backend/v1/selftest/persona', (e) => {
   } catch (err) {
     note('A: POST persona >25k', false, 'exceção: ' + String(err))
   }
+  let savedB = false
 
   // ---- caso (b): <5.000 caracteres (o caso relatado pelo usuário)
   const personaB = {
@@ -117,6 +138,26 @@ routerAdd('POST', '/backend/v1/selftest/persona', (e) => {
     note('B: POST persona <5k', false, 'exceção: ' + String(err))
   }
 
+  // ---- limpeza: a empresa temporária criada AQUI é apagada no fim (a prova
+  // não deixa lixo; a persona da Crystal não é tocada em nenhum momento).
+  try {
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('ai_agent_configs', 'companyId = {:c}', {
+        c: company.id,
+      })
+    } catch (_) {
+      cfg = null
+    }
+    if (cfg) $app.delete(cfg)
+    $app.delete(company)
+    if (createdTemp) {
+      note('cleanup: empresa temporária de prova apagada', true, company.id)
+    }
+  } catch (eCleanup) {
+    note('cleanup: falha ao apagar empresa temporária', false, String(eCleanup))
+  }
+
   // ---- evidência durável em audit_logs
   const log = new Record($app.findCollectionByNameOrId('audit_logs'))
   log.set('collection', '_selftest_persona')
@@ -124,7 +165,7 @@ routerAdd('POST', '/backend/v1/selftest/persona', (e) => {
   log.set('action', 'create')
   log.set('companyId', company.id)
   log.set('actorId', admin.id)
-  log.set('details', { steps: steps })
+  log.set('details', { steps: steps, cleanupCompany: company.id })
   $app.save(log)
 
   return e.json(200, { ok: steps.every((s) => s.ok), steps: steps })

@@ -19,6 +19,8 @@ export interface Product {
   knowledge: string
   status: ProductStatus
   media: string[]
+  /** Descrição POR mídia: { nomeDoArquivo: "o que é e quando a IA usa" } */
+  mediaInfo: Record<string, string>
   created: string
   updated: string
 }
@@ -73,6 +75,7 @@ interface RawRecord {
   checkoutUrl?: string
   installments?: string
   media?: string[]
+  mediaInfo?: string | Record<string, unknown>
   created?: string
   updated?: string
   expand?: { product?: { id: string; company?: string } }
@@ -91,9 +94,30 @@ const mapProduct = (r: RawRecord): Product => ({
   knowledge: r.knowledge || '',
   status: r.status === 'inactive' ? 'inactive' : 'active',
   media: Array.isArray(r.media) ? r.media : [],
+  mediaInfo: parseMediaInfo(r.mediaInfo),
   created: r.created || '',
   updated: r.updated || '',
 })
+
+/** media_info chega como string JSON (campo json da coleção) ou objeto. */
+const parseMediaInfo = (raw: RawRecord['mediaInfo']): Record<string, string> => {
+  let obj: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw || '{}')
+    } catch {
+      obj = {}
+    }
+  }
+  const out: Record<string, string> = {}
+  if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      const desc = String(v ?? '').trim()
+      if (k && desc) out[k] = desc
+    }
+  }
+  return out
+}
 
 const mapOffer = (r: RawRecord): ProductOffer => ({
   id: r.id,
@@ -202,6 +226,22 @@ export const updateProductMedia = async (
   files.forEach((f) => form.append('media', f))
   const rec = await pb.collection('products').update(id, form)
   return mapProduct(rec as unknown as RawRecord)
+}
+
+/**
+ * Salva a descrição de uma ou mais mídias (POST /backend/v1/products/{id}/media-info).
+ * O backend faz MERGE por arquivo: chaves não enviadas são preservadas; descrições
+ * de arquivos removidos da galeria saem do JSON no servidor.
+ */
+export const saveMediaInfo = async (
+  productId: string,
+  info: Record<string, string>,
+): Promise<Record<string, string>> => {
+  const res = (await pb.send(`/backend/v1/products/${productId}/media-info`, {
+    method: 'POST',
+    body: { info },
+  })) as { ok?: boolean; mediaInfo?: Record<string, string> }
+  return res?.mediaInfo || {}
 }
 
 export const deleteProduct = async (id: string): Promise<void> => {

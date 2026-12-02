@@ -25,6 +25,7 @@ import {
   fetchProducts,
   offerPriceBRL,
   productMediaUrl,
+  saveMediaInfo,
   toggleProductStatus,
   updateOffer,
   updateProduct,
@@ -176,6 +177,10 @@ export const ProductsPage: React.FC = () => {
   // toggle de status em voo (por produto)
   const [togglingId, setTogglingId] = useState<string | null>(null)
 
+  // descrição POR mídia (o que é a foto/vídeo — a IA usa para saber quando usá-la)
+  const [mediaDescs, setMediaDescs] = useState<Record<string, string>>({})
+  const [savingDesc, setSavingDesc] = useState<string | null>(null)
+
   const activeCompanyId = activeCompany?.id || ''
 
   useEffect(() => {
@@ -212,6 +217,7 @@ export const ProductsPage: React.FC = () => {
 
   const openDetail = async (p: Product) => {
     setSelected(p)
+    setMediaDescs(p.mediaInfo || {})
     setDetailOffers(null)
     setDetailLoading(true)
     // rolagem para o topo ao abrir o detalhe
@@ -313,8 +319,11 @@ export const ProductsPage: React.FC = () => {
       const remaining = selected.media
       const updated = await updateProductMedia(selected.id, remaining, Array.from(files))
       setSelected(updated)
+      setMediaDescs(updated.mediaInfo || {})
       setProducts((prev) => (prev || []).map((x) => (x.id === updated.id ? updated : x)))
-      toast.success('Mídia adicionada ao produto.')
+      toast.success(
+        'Mídia adicionada ao produto. Descreva o que ela é para a IA saber quando usar.',
+      )
     } catch (e) {
       toast.error(toUserMessage(e) || 'Não foi possível enviar a mídia.')
     }
@@ -326,10 +335,36 @@ export const ProductsPage: React.FC = () => {
       const remaining = selected.media.filter((f) => f !== filename)
       const updated = await updateProductMedia(selected.id, remaining, [])
       setSelected(updated)
+      setMediaDescs(updated.mediaInfo || {})
       setProducts((prev) => (prev || []).map((x) => (x.id === updated.id ? updated : x)))
       toast.success('Mídia removida.')
     } catch (e) {
       toast.error(toUserMessage(e) || 'Não foi possível remover a mídia.')
+    }
+  }
+
+  /** Salva a descrição de UMA mídia (o backend faz merge por arquivo). */
+  const handleSaveMediaDesc = async (filename: string) => {
+    if (!selected) return
+    const desc = (mediaDescs[filename] || '').trim()
+    if (!desc) {
+      toast.error(
+        'Escreva o que é esta mídia antes de salvar (ex.: "embalagem frontal — uso quando o cliente pedir para ver o produto").',
+      )
+      return
+    }
+    setSavingDesc(filename)
+    try {
+      const mediaInfo = await saveMediaInfo(selected.id, { [filename]: desc })
+      setSelected((cur) => (cur ? { ...cur, mediaInfo } : cur))
+      setProducts((prev) =>
+        (prev || []).map((x) => (x.id === selected.id ? { ...x, mediaInfo } : x)),
+      )
+      toast.success('Descrição da mídia salva — a IA já pode usá-la.')
+    } catch (e) {
+      toast.error(toUserMessage(e) || 'Não foi possível salvar a descrição da mídia.')
+    } finally {
+      setSavingDesc(null)
     }
   }
 
@@ -618,51 +653,96 @@ export const ProductsPage: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* mídia */}
+      {/* mídia (cada arquivo com descrição para a IA — migração 1750000221) */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Mídias (fotos e vídeos)</CardTitle>
           <CardDescription>
             Até 10 arquivos por produto, enviados ao banco — disponíveis para uso em conversas.
+            Descreva cada mídia: é assim que a Clara sabe o que é e quando enviá-la.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {selected.media.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhuma mídia enviada ainda.</p>
           ) : (
-            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <ul className="space-y-4">
               {selected.media.map((filename) => {
-                const url = productMediaUrl(selected, filename, '300x300')
                 const isVideo = /\.(mp4|webm)$/i.test(filename)
+                const descId = `media-desc-${filename}`
+                const saved = Boolean(selected.mediaInfo?.[filename])
                 return (
                   <li
                     key={filename}
-                    className="relative group rounded-lg overflow-hidden border bg-muted"
+                    className="rounded-lg border bg-muted/30 p-3 flex flex-col sm:flex-row gap-3"
                   >
-                    {isVideo ? (
-                      <video
-                        src={productMediaUrl(selected, filename)}
-                        controls
-                        className="w-full aspect-square object-cover"
+                    <div className="relative shrink-0 w-full sm:w-40 rounded-md overflow-hidden border bg-muted">
+                      {isVideo ? (
+                        <video
+                          src={productMediaUrl(selected, filename)}
+                          controls
+                          className="w-full aspect-square object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={productMediaUrl(selected, filename, '300x300')}
+                          alt={`Mídia do produto ${selected.name}${saved ? `: ${selected.mediaInfo[filename]}` : ''}`}
+                          width={300}
+                          height={300}
+                          loading="lazy"
+                          className="w-full aspect-square object-cover"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMedia(filename)}
+                        aria-label={`Remover mídia ${filename}`}
+                        className="absolute top-1.5 right-1.5 rounded-full bg-background/90 p-1.5 text-destructive shadow hover:bg-background"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="flex-1 min-w-0 grid gap-1.5">
+                      <Label htmlFor={descId} className="text-xs">
+                        Descrição da mídia{' '}
+                        <span className="font-normal text-muted-foreground">
+                          (o que é e quando a IA deve usar)
+                        </span>
+                        {saved && (
+                          <Badge
+                            variant="secondary"
+                            className="ml-2 align-middle text-[10px] bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/30"
+                          >
+                            descrita
+                          </Badge>
+                        )}
+                      </Label>
+                      <Textarea
+                        id={descId}
+                        rows={2}
+                        value={mediaDescs[filename] || ''}
+                        onChange={(e) =>
+                          setMediaDescs((prev) => ({ ...prev, [filename]: e.target.value }))
+                        }
+                        placeholder='Ex.: "embalagem frontal — enviar quando o cliente pedir para ver o produto"'
+                        autoComplete="off"
                       />
-                    ) : (
-                      <img
-                        src={url}
-                        alt={`Mídia do produto ${selected.name}`}
-                        width={300}
-                        height={300}
-                        loading="lazy"
-                        className="w-full aspect-square object-cover"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveMedia(filename)}
-                      aria-label={`Remover mídia ${filename}`}
-                      className="absolute top-1.5 right-1.5 rounded-full bg-background/90 p-1.5 text-destructive shadow hover:bg-background"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      <div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleSaveMediaDesc(filename)}
+                          disabled={savingDesc === filename || !(mediaDescs[filename] || '').trim()}
+                        >
+                          {savingDesc === filename ? (
+                            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                          ) : (
+                            <Save className="h-4 w-4 mr-1.5" />
+                          )}
+                          Salvar descrição
+                        </Button>
+                      </div>
+                    </div>
                   </li>
                 )
               })}
@@ -684,7 +764,7 @@ export const ProductsPage: React.FC = () => {
               className="max-w-md"
             />
             <p className="text-xs text-muted-foreground mt-1.5">
-              JPG, PNG, WebP, GIF, MP4 ou WebM — até 25 MB por arquivo.
+              JPG, PNG, WebP, GIF, MP4 ou WebM — fotos até 10 MB e vídeos até 40 MB por arquivo.
             </p>
           </div>
         </CardContent>
