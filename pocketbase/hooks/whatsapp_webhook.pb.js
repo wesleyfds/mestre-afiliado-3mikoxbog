@@ -262,9 +262,151 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook/{companyId}', (e) => {
         if (dup > 0) continue
 
         const isText = msg.type === 'text' && msg.text && msg.text.body
+
+        // ---- VOZ (msg.type === 'audio') — transcrição com a OpenAI da empresa --
+        // O payload da Meta traz audio.id (midia na Cloud API). Baixamos o
+        // arquivo com as credenciais WhatsApp da empresa (GET media/{id} +
+        // GET media/{id} para a URL) e transcrevemos com whisper-1 usando a
+        // credencial OpenAI. Sem chave OpenAI ou erro de transcrição = FALLBACK:
+        // o cliente recebe em TEXTO a orientação de digitar a mensagem, e o
+        // motivo fica nos logs do servidor (nunca silêncio).
+        let transcript = ''
+        let voiceFallbackNote = ''
+        if (msg.type === 'audio' && msg.audio && msg.audio.id) {
+          const audioId = String(msg.audio.id || '')
+          try {
+            const integAudio = $app.findFirstRecordByFilter(
+              'integrations',
+              "companyId = {:c} && provider = 'whatsapp_cloud'",
+              { c: companyId },
+            )
+            const credRecAudio = $app.findFirstRecordByFilter(
+              'integration_credentials',
+              'integration = {:i}',
+              { i: integAudio.id },
+            )
+            let cipherAudio = String(credRecAudio.getString('encryptedPayload') || '')
+            try {
+              const parsedAudio = JSON.parse(cipherAudio)
+              if (typeof parsedAudio === 'string' && parsedAudio) cipherAudio = parsedAudio
+            } catch (_) {}
+            const envKeyAudio = $os.getenv('MA_ENCRYPTION_KEY') || ''
+            const derKeyAudio = $security
+              .hs256('ma-enc', $app.settings().meta.appName + '::ma')
+              .slice(0, 32)
+            let plainAudio = ''
+            if (envKeyAudio.length === 32) {
+              try {
+                plainAudio = $security.decrypt(cipherAudio, envKeyAudio)
+              } catch (_) {}
+            }
+            if (!plainAudio) plainAudio = $security.decrypt(cipherAudio, derKeyAudio)
+            const payloadAudio = JSON.parse(plainAudio)
+            const waToken = String(payloadAudio.accessToken || '')
+
+            // 1) URL do arquivo de mídia
+            const urlRes = $http.send({
+              url: 'https://graph.facebook.com/v23.0/' + audioId,
+              method: 'GET',
+              headers: { Authorization: 'Bearer ' + waToken },
+              timeout: 20,
+            })
+            if (!urlRes || urlRes.statusCode < 200 || urlRes.statusCode >= 300) {
+              throw new Error(
+                'media url falhou: status=' +
+                  (urlRes && urlRes.statusCode) +
+                  ' ' +
+                  String(urlRes && urlRes.raw).slice(0, 200),
+              )
+            }
+            const mediaUrl = String((JSON.parse(String(urlRes.raw || '{}')) || {}).url || '')
+            if (!mediaUrl) throw new Error('media url vazia na resposta da Meta')
+
+            // 2) bytes do arquivo (ogg/opus de voz do WhatsApp)
+            const fileRes = $http.send({
+              url: mediaUrl,
+              method: 'GET',
+              headers: { Authorization: 'Bearer ' + waToken },
+              timeout: 60,
+            })
+            if (!fileRes || fileRes.statusCode < 200 || fileRes.statusCode >= 300) {
+              throw new Error('download de mídia falhou: status=' + (fileRes && fileRes.statusCode))
+            }
+            const audioBytes = (fileRes && fileRes.body) || []
+            if (!audioBytes.length) throw new Error('download de mídia veio vazio')
+
+            // 3) OpenAI credencial da empresa (mesma coleção: provider='openai')
+            const integOpenai = $app.findFirstRecordByFilter(
+              'integrations',
+              "companyId = {:c} && provider = 'openai'",
+              { c: companyId },
+            )
+            const credRecOai = $app.findFirstRecordByFilter(
+              'integration_credentials',
+              'integration = {:i}',
+              { i: integOpenai.id },
+            )
+            let cipherOai = String(credRecOai.getString('encryptedPayload') || '')
+            try {
+              const parsedOai = JSON.parse(cipherOai)
+              if (typeof parsedOai === 'string' && parsedOai) cipherOai = parsedOai
+            } catch (_) {}
+            const envKeyOai = $os.getenv('MA_ENCRYPTION_KEY') || ''
+            const derKeyOai = $security
+              .hs256('ma-enc', $app.settings().meta.appName + '::ma')
+              .slice(0, 32)
+            let plainOai = ''
+            if (envKeyOai.length === 32) {
+              try {
+                plainOai = $security.decrypt(cipherOai, envKeyOai)
+              } catch (_) {}
+            }
+            if (!plainOai) plainOai = $security.decrypt(cipherOai, derKeyOai)
+            const oaiKey = String((JSON.parse(plainOai) || {}).apiKey || '')
+            if (!oaiKey) throw new Error('credencial OpenAI ausente para esta empresa')
+
+            // 4) transcrição (whisper-1) — multipart/form-data com $filesystem.File
+            const fd = new FormData()
+            fd.append('file', $filesystem.fileFromBytes(audioBytes, 'voz.ogg'))
+            fd.append('model', 'whisper-1')
+            fd.append('language', 'pt')
+            const trRes = $http.send({
+              url: 'https://api.openai.com/v1/audio/transcriptions',
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + oaiKey },
+              body: fd,
+              timeout: 120,
+            })
+            if (!trRes || trRes.statusCode < 200 || trRes.statusCode >= 300) {
+              throw new Error(
+                'transcrição falhou: status=' +
+                  (trRes && trRes.statusCode) +
+                  ' ' +
+                  String(trRes && trRes.raw).slice(0, 200),
+              )
+            }
+            transcript = String((JSON.parse(String(trRes.raw || '{}')) || {}).text || '').trim()
+            if (!transcript) throw new Error('transcrição veio vazia')
+            console.log(
+              '[whatsapp] áudio transcrito (empresa=' + companyId + '), len=' + transcript.length,
+            )
+          } catch (voiceErr) {
+            voiceFallbackNote =
+              'Recebi seu áudio, mas não consegui ouvi-lo agora (' +
+              String(voiceErr).slice(0, 160) +
+              '). Pode digitar, por favor?'
+            console.error('[whatsapp] fallback de transcrição:', String(voiceErr))
+          }
+        }
+
+        // O texto que entra no fluxo da Clara: transcrição (áudio) ou o texto
+        // digitado. Sem os dois, o corpo guarda o tipo (comportamento antigo).
+        const isVoice = msg.type === 'audio' && !!transcript
         const msgBody = isText
           ? String(msg.text.body)
-          : '[' + String(msg.type || 'desconhecido') + ']'
+          : isVoice
+            ? transcript
+            : '[' + String(msg.type || 'desconhecido') + ']'
 
         // Conversa única por (empresa, contato)
         let conv = null
